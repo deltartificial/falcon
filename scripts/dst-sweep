@@ -21,7 +21,7 @@ if [[ " $* " == *" --require-ref "* ]] && command -v cargo >/dev/null 2>&1; then
     tools/ref/generate --random 2 0 >/dev/null
     set -- "$@" --ref-tool tools/ref/target/release/ref
 fi
-binary=$(find .zig-cache/o -name dst -type f -perm -u+x -print0 | xargs -0 ls -t | head -n 1)
+binary=$(find "${ZIG_LOCAL_CACHE_DIR:-.zig-cache}/o" -name dst -type f -perm -u+x -print0 | xargs -0 ls -t | head -n 1)
 logs=$(mktemp -d)
 trap 'rm -rf "$logs"' EXIT
 export binary logs

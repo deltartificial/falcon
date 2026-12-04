@@ -26,10 +26,25 @@ check_vectors() {
     rm -rf "$generated"
     return "$result"
 }
+# FALCON_CARGO_OFFLINE=0 lets cargo fetch crates (CI); the default builds offline.
+cargo_offline=--offline
+if [ "${FALCON_CARGO_OFFLINE:-1}" = 0 ]; then
+    cargo_offline=
+fi
+# x86_64-macos runs under Rosetta on Apple silicon only; CI runners without Rosetta skip it.
+rosetta() {
+    [ "$(uname -s)" = Darwin ] && [ "$(uname -m)" = arm64 ] || return 1
+    [ -z "${CI:-}" ] || arch -x86_64 /usr/bin/true 2>/dev/null
+}
+step "versions match build.zig.zon" scripts/version check
 for optimize in Debug ReleaseSafe ReleaseFast; do
     step "test native $optimize" "$ZIG" build test -Doptimize="$optimize"
 done
-step "test x86_64-macos (rosetta) ReleaseFast" "$ZIG" build test -Doptimize=ReleaseFast -Dtarget=x86_64-macos
+if rosetta; then
+    step "test x86_64-macos (rosetta) ReleaseFast" "$ZIG" build test -Doptimize=ReleaseFast -Dtarget=x86_64-macos
+else
+    printf 'skip  %-44s not macOS arm64 with Rosetta\n' "test x86_64-macos (rosetta) ReleaseFast"
+fi
 step "build x86_64-linux ReleaseFast" "$ZIG" build -Doptimize=ReleaseFast -Dtarget=x86_64-linux
 step "build aarch64-linux ReleaseFast" "$ZIG" build -Doptimize=ReleaseFast -Dtarget=aarch64-linux
 for optimize in Debug ReleaseFast; do
@@ -39,12 +54,15 @@ step "ffi exports, native and linux" tests/ffi/check-symbols
 step "fmt" "$ZIG" fmt --check build.zig src bench tools
 check_rust() {
     local manifest=bindings/rust/Cargo.toml
-    RUSTC_WRAPPER= FALCON_ZIG="$ZIG" cargo test --offline --locked --all-features --manifest-path "$manifest" &&
-        RUSTC_WRAPPER= FALCON_ZIG="$ZIG" cargo build --offline --locked --no-default-features --manifest-path "$manifest" -p falcon
+    RUSTC_WRAPPER= FALCON_ZIG="$ZIG" cargo test $cargo_offline --locked --all-features --manifest-path "$manifest" &&
+        RUSTC_WRAPPER= FALCON_ZIG="$ZIG" cargo build $cargo_offline --locked --no-default-features --manifest-path "$manifest" -p falcon
 }
 if command -v cargo >/dev/null 2>&1; then
     step "vectors regenerated from fn-dsa match" check_vectors
     step "rust bindings" check_rust
+elif [ -n "${CI:-}" ]; then
+    printf 'red   %-44s cargo not found (required in CI)\n' "vectors and rust bindings"
+    status=1
 else
     printf 'skip  %-44s cargo not found\n' "vectors regenerated from fn-dsa match"
     printf 'skip  %-44s cargo not found\n' "rust bindings"

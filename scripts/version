@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# Usage: scripts/version             prints the version of build.zig.zon
+#        scripts/version check       checks that every manifest carries it
+#        scripts/version set X.Y.Z   writes X.Y.Z into build.zig.zon and every manifest
+# build.zig.zon is the source of truth. The other manifests: the Rust workspace version
+# (bindings/rust/Cargo.toml) and its packages in bindings/rust/Cargo.lock.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+zon=build.zig.zon
+workspace=bindings/rust/Cargo.toml
+lock=bindings/rust/Cargo.lock
+packages="falcon falcon-sys"
+
+zon_version() {
+    sed -n 's/^    \.version = "\([^"]*\)",$/\1/p' "$zon"
+}
+workspace_version() {
+    awk '/^\[/ { section = $0 } section == "[workspace.package]" && /^version = "/ {
+        gsub(/^version = "|"$/, ""); print }' "$workspace"
+}
+lock_version() {
+    awk -v name="$1" '/^name = "/ { current = $3; gsub(/"/, "", current) }
+        current == name && /^version = "/ { gsub(/^version = "|"$/, ""); print; current = "" }' "$lock"
+}
+# rewrite FILE AWK_PROGRAM [AWK_ARGUMENTS...]: replaces FILE with the program's output.
+rewrite() {
+    local file="$1" program="$2"
+    shift 2
+    local temporary
+    temporary=$(mktemp)
+    awk "$@" "$program" "$file" >"$temporary"
+    cat "$temporary" >"$file"
+    rm -f "$temporary"
+}
+
+check() {
+    local expected status=0 found
+    expected=$(zon_version)
+    if [ -z "$expected" ]; then
+        echo "$zon: no .version" >&2
+        return 1
+    fi
+    found=$(workspace_version)
+    if [ "$found" != "$expected" ]; then
+        echo "$workspace: workspace.package version '$found', $zon has '$expected'" >&2
+        status=1
+    fi
+    for package in $packages; do
+        found=$(lock_version "$package")
+        if [ "$found" != "$expected" ]; then
+            echo "$lock: $package version '$found', $zon has '$expected'" >&2
+            status=1
+        fi
+    done
+    [ "$status" -eq 0 ] && echo "$expected"
+    return "$status"
+}
+
+set_version() {
+    local version="$1"
+    if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+        echo "not a semantic version: $version" >&2
+        return 2
+    fi
+    rewrite "$zon" '/^    \.version = "[^"]*",$/ { $0 = "    .version = \"" version "\"," } { print }' \
+        -v version="$version"
+    rewrite "$workspace" '/^\[/ { section = $0 }
+        section == "[workspace.package]" && /^version = "/ { $0 = "version = \"" version "\"" }
+        { print }' -v version="$version"
+    for package in $packages; do
+        rewrite "$lock" '/^name = "/ { current = $3; gsub(/"/, "", current) }
+            current == name && /^version = "/ { $0 = "version = \"" version "\""; current = "" }
+            { print }' -v version="$version" -v name="$package"
+    done
+    check
+}
+
+case "${1:-}" in
+"") zon_version ;;
+check) check >/dev/null ;;
+set)
+    [ "$#" -eq 2 ] || { echo "usage: scripts/version set X.Y.Z" >&2; exit 2; }
+    set_version "$2"
+    ;;
+*) echo "usage: scripts/version [check | set X.Y.Z]" >&2; exit 2 ;;
+esac

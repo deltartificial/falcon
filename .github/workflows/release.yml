@@ -1,0 +1,82 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  ZIG_VERSION: 0.15.2
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # No cache: release artifacts are built from a clean Zig cache.
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: ${{ env.ZIG_VERSION }}
+          use-cache: false
+      - name: Tag matches build.zig.zon
+        id: version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          scripts/version check
+          version=$(scripts/version)
+          if [ "$TAG" != "v$version" ]; then
+            echo "tag $TAG does not match build.zig.zon version $version (expected v$version)" >&2
+            exit 1
+          fi
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+      - name: Tests (x86_64-linux, ReleaseFast)
+        run: |
+          zig build test -Doptimize=ReleaseFast
+          zig build test-ffi -Doptimize=ReleaseFast
+      - name: Build and package
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+          export SOURCE_DATE_EPOCH
+          mkdir -p dist stage
+          for target in x86_64-linux-gnu aarch64-linux-gnu x86_64-macos aarch64-macos x86_64-windows; do
+            name="falcon-$VERSION-$target"
+            zig build -Doptimize=ReleaseFast -Dtarget="$target" -p "stage/$name"
+            mkdir -p "stage/$name/docs"
+            cp docs/ABI.md "stage/$name/docs/ABI.md"
+            find "stage/$name" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
+            if [ "$target" = x86_64-windows ]; then
+              (cd stage && zip -X -q -r "../dist/$name.zip" "$name")
+            else
+              tar -C stage --sort=name --owner=0 --group=0 --numeric-owner \
+                --mtime="@$SOURCE_DATE_EPOCH" -czf "dist/$name.tar.gz" "$name"
+            fi
+            find "stage/$name" -type f | sort
+          done
+          (cd dist && sha256sum -- *.tar.gz *.zip >SHA256SUMS && cat SHA256SUMS)
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          prerelease=()
+          case "$VERSION" in *-*) prerelease=(--prerelease) ;; esac
+          gh release create "$TAG" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --title "$TAG" \
+            --generate-notes \
+            "${prerelease[@]}"

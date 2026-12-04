@@ -113,7 +113,12 @@ fn addFfi(
     for ([_]std.builtin.LinkMode{ .static, .dynamic }) |linkage| {
         const library = b.addLibrary(.{ .name = "falcon", .root_module = ffi_module, .linkage = linkage });
         library.installHeader(b.path("include/falcon.h"), "falcon.h");
-        b.installArtifact(library);
+        // On Windows the static library and the import library of the DLL are both falcon.lib.
+        const windows_static = linkage == .static and target.result.os.tag == .windows;
+        const install = b.addInstallArtifact(library, .{
+            .dest_sub_path = if (windows_static) "falcon_static.lib" else null,
+        });
+        b.getInstallStep().dependOn(&install.step);
         step.dependOn(&addFfiTest(b, library, target, optimize).step);
         step.dependOn(&addFfiBatchTest(b, library, target, optimize).step);
     }
