@@ -7,7 +7,6 @@ const Prng = @import("prng.zig").Prng;
 const fxp = @import("keygen/fxp.zig");
 const gauss = @import("keygen/gauss.zig");
 const ntru = @import("keygen/ntru.zig");
-const vectors = @import("keygen/vectors.zig");
 
 const n_max = params.n_max;
 const squared_norm_limit: i32 = 16823;
@@ -135,37 +134,33 @@ const KeyPairBuffers = struct {
     verifying_key: [params.verifyingKeySize(params.logn_max)]u8 = undefined,
 };
 
-test "key pairs match the reference digests for every degree" {
-    var scratch: Scratch = undefined;
-    var buffers: KeyPairBuffers = .{};
-    for (vectors.digests) |vector| {
-        const signing_key = buffers.signing_key[0..params.signingKeySize(vector.logn)];
-        const verifying_key = buffers.verifying_key[0..params.verifyingKeySize(vector.logn)];
-        generate(vector.logn, &katSeed(vector.logn, vector.index), signing_key, verifying_key, &scratch);
-        var sha3 = std.crypto.hash.sha3.Sha3_256.init(.{});
-        sha3.update(signing_key);
-        sha3.update(verifying_key);
-        var digest: [32]u8 = undefined;
-        sha3.final(&digest);
-        var expected: [32]u8 = undefined;
-        _ = try std.fmt.hexToBytes(&expected, vector.sha3_256);
-        try std.testing.expectEqualSlices(u8, &expected, &digest);
-    }
+/// "logn index signing_key verifying_key" in hex, the first two KAT key pairs of each degree.
+const key_pairs = @embedFile("vectors/keygen.txt");
+
+fn expectHex(expected_hex: []const u8, actual: []const u8) !void {
+    var buffer: KeyPairBuffers = .{};
+    try std.testing.expectEqual(actual.len * 2, expected_hex.len);
+    const expected = try std.fmt.hexToBytes(&buffer.signing_key, expected_hex);
+    try std.testing.expectEqualSlices(u8, expected, actual);
 }
 
-test "key pairs match the reference bytes" {
+test "key pairs match the reference bytes for every degree" {
     var scratch: Scratch = undefined;
     var buffers: KeyPairBuffers = .{};
-    var expected: KeyPairBuffers = .{};
-    for (vectors.full) |vector| {
-        const signing_key = buffers.signing_key[0..params.signingKeySize(vector.logn)];
-        const verifying_key = buffers.verifying_key[0..params.verifyingKeySize(vector.logn)];
-        generate(vector.logn, &katSeed(vector.logn, vector.index), signing_key, verifying_key, &scratch);
-        const expected_signing_key = try std.fmt.hexToBytes(&expected.signing_key, vector.signing_key);
-        const expected_verifying_key = try std.fmt.hexToBytes(&expected.verifying_key, vector.verifying_key);
-        try std.testing.expectEqualSlices(u8, expected_signing_key, signing_key);
-        try std.testing.expectEqualSlices(u8, expected_verifying_key, verifying_key);
+    var lines = std.mem.tokenizeScalar(u8, key_pairs, '\n');
+    var checked: usize = 0;
+    while (lines.next()) |line| : (checked += 1) {
+        var fields = std.mem.tokenizeScalar(u8, line, ' ');
+        const logn = try std.fmt.parseInt(u32, fields.next().?, 10);
+        const index = try std.fmt.parseInt(u32, fields.next().?, 10);
+        const signing_key = buffers.signing_key[0..params.signingKeySize(logn)];
+        const verifying_key = buffers.verifying_key[0..params.verifyingKeySize(logn)];
+        generate(logn, &katSeed(logn, index), signing_key, verifying_key, &scratch);
+        try expectHex(fields.next().?, signing_key);
+        try expectHex(fields.next().?, verifying_key);
+        try std.testing.expectEqual(null, fields.next());
     }
+    try std.testing.expectEqual(@as(usize, 2 * (params.logn_max - params.logn_min + 1)), checked);
 }
 
 test "the solution satisfies f*G - g*F = q" {

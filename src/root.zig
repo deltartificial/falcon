@@ -27,7 +27,7 @@ test {
     std.testing.refAllDecls(@This());
 }
 
-const known_answers = @embedFile("testdata/kat.txt");
+const known_answers = @embedFile("vectors/kat.txt");
 
 var kat_scratch: keygen.Scratch = undefined;
 var kat_signing_key: sign.SigningKey = undefined;

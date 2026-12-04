@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Usage: tools/ref/generate [directory]                    writes the vectors (default: vectors/)
+#        tools/ref/generate --random LOGN COUNT [LABEL]    prints COUNT random-seed vectors
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+export CARGO_TARGET_DIR="$here/target"
+export RUSTC_WRAPPER=
+cargo build --quiet --offline --release --locked --manifest-path "$here/Cargo.toml"
+if [ "$#" -eq 0 ]; then
+    set -- "$here/../../vectors"
+fi
+exec "$CARGO_TARGET_DIR/release/ref" "$@"
