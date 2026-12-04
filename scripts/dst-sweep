@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Usage: scripts/dst-sweep [--seeds S] [--first F] [--jobs J] [-- DST_ARGUMENTS...]
+# Runs the simulation (dst/) for seeds F to F+S-1, J at a time, and stops on the first failure.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+ZIG="${ZIG:-zig}"
+seeds=8
+first=0
+jobs=$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 4)
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+    --seeds) seeds="$2"; shift 2 ;;
+    --first) first="$2"; shift 2 ;;
+    --jobs) jobs="$2"; shift 2 ;;
+    --) shift; break ;;
+    *) echo "usage: scripts/dst-sweep [--seeds S] [--first F] [--jobs J] [-- DST_ARGUMENTS...]" >&2; exit 2 ;;
+    esac
+done
+"$ZIG" build dst -Doptimize=ReleaseSafe -- --cases 0 >/dev/null
+if [[ " $* " == *" --require-ref "* ]] && command -v cargo >/dev/null 2>&1; then
+    tools/ref/generate --random 2 0 >/dev/null
+    set -- "$@" --ref-tool tools/ref/target/release/ref
+fi
+binary=$(find .zig-cache/o -name dst -type f -perm -u+x -print0 | xargs -0 ls -t | head -n 1)
+logs=$(mktemp -d)
+trap 'rm -rf "$logs"' EXIT
+export binary logs
+run_seed() {
+    "$binary" --seed "$1" "${@:2}" >"$logs/$1" 2>&1 || { cat "$logs/$1"; exit 255; }
+}
+export -f run_seed
+seq "$first" $((first + seeds - 1)) | xargs -P "$jobs" -I{} bash -c 'run_seed "$@"' _ {} "$@"
+cat "$logs"/* | awk '
+    /^logn [0-9]+: [0-9]+ cases/ { cases[$2] += $3 }
+    /^signatures/ { gsub(",", ""); signatures += $2; rejected += $6; weak += $9; equivalent += $12 }
+    /^decoder inputs/ { inputs += $3; gsub("[(),]", ""); accepted += $7; trips += $11 }
+    /^norm walk steps/ { steps += $4; gsub(",", ""); crossings += $7 }
+    /^(s2|sampled|signature|basis) / { for (i = 2; i <= 6; i++) faults[$1, i] += $i; sites[$1] = 1 }
+    /^reference cross-checks/ { reference += $3 }
+    END {
+        for (logn = 2; logn <= 10; logn++) if (cases[logn ":"]) printf "logn %d: %d cases\n", logn, cases[logn ":"]
+        printf "signatures %d, altered inputs rejected %d, weak-degree acceptances %d, equivalent keys %d\n", signatures, rejected, weak, equivalent
+        printf "decoder inputs %d (accepted and canonical %d), codec round trips %d\n", inputs, accepted, trips
+        printf "norm walk steps %d, bound crossings %d\n", steps, crossings
+        if (length(sites)) {
+            print "faults      detected  refused unchanged valid_other not_fired"
+            split("s2 sampled signature basis", order, " ")
+            for (k = 1; k <= 4; k++) if (order[k] in sites) {
+                printf "%-10s", order[k]
+                for (i = 2; i <= 6; i++) printf " %9d", faults[order[k], i]
+                printf "\n"
+            }
+        }
+        if (reference) printf "reference cross-checks %d\n", reference
+    }'
+echo "$seeds seeds passed (first $first)"

@@ -1,9 +1,9 @@
 const std = @import("std");
-const builtin = @import("builtin");
 const params = @import("params.zig");
 const codec = @import("codec.zig");
 const mq = @import("mq.zig");
 const hash = @import("hash.zig");
+const fault = @import("fault.zig");
 const VerifyingKey = @import("verify.zig").VerifyingKey;
 const flr = @import("sign/flr.zig");
 const fft = @import("sign/fft.zig");
@@ -32,9 +32,6 @@ pub const Error = error{
     SigningFailed,
     FaultDetected,
 };
-
-/// Test-only fault injection: flips the low bit of s2[0] after sampling, before encoding.
-var test_fault_s2 = false;
 
 /// Decoded signing key with its precomputed FFT basis and signing scratch space.
 /// Sized for any degree up to 1024; about 120 kB, so prefer `init` on caller storage.
@@ -166,7 +163,8 @@ pub const SigningKey = struct {
     /// Sign `message` (raw, or a pre-hash identified by `id`) under `context`.
     /// `randomness` must be 40 fresh random bytes; `signature` must have exactly the signature length.
     /// The signature is verified against the expected public key before it is released; on a
-    /// mismatch it is zeroed and `error.FaultDetected` is returned.
+    /// mismatch it is zeroed and `error.FaultDetected` is returned. After `error.SigningFailed`
+    /// the buffer is zeroed too: failed attempts may have encoded part of a rejected s2.
     pub fn sign(
         self: *SigningKey,
         randomness: *const [randomness_size]u8,
@@ -190,7 +188,11 @@ pub const SigningKey = struct {
         shake.update(&mu);
         shake.update(randomness);
         shake.squeeze(&seed);
-        if (!self.signWithSeed(&seed, &mu, signature)) return error.SigningFailed;
+        if (!self.signWithSeed(&seed, &mu, signature)) {
+            @memset(signature, 0);
+            return error.SigningFailed;
+        }
+        if (fault.enabled) fault.inject(.signature, signature);
         if (!self.public_key.verifyMu(signature, &mu)) {
             @memset(signature, 0);
             return error.FaultDetected;
@@ -202,6 +204,7 @@ pub const SigningKey = struct {
         std.debug.assert(signature.len == params.signatureSize(self.logn));
         var sampler_seed: [randomness_size + 1]u8 = undefined;
         @memcpy(sampler_seed[0..randomness_size], seed);
+        if (fault.enabled) fault.inject(.basis, std.mem.sliceAsBytes(self.basis[0 .. 4 * n]));
         var counter: u8 = 0;
         while (counter < attempts_max) : (counter += 1) {
             sampler_seed[randomness_size] = counter;
@@ -211,8 +214,9 @@ pub const SigningKey = struct {
             const hashed = self.scratch_u16[0..n];
             hash.hashToPoint(&nonce, mu, hashed);
             self.sampleLatticePoint(&sampler, hashed);
+            if (sampler.exhausted) continue;
             if (!self.shortVector(hashed)) continue;
-            if (builtin.is_test and test_fault_s2) self.scratch_i16[0] ^= 1;
+            if (fault.enabled) fault.inject(.s2, std.mem.sliceAsBytes(self.scratch_i16[0..n]));
             if (codec.compressedEncode(self.scratch_i16[0..n], signature[1 + params.nonce_size ..])) {
                 signature[0] = signature_header + @as(u8, @intCast(self.logn));
                 @memcpy(signature[1..][0..params.nonce_size], &nonce);
@@ -291,6 +295,7 @@ pub const SigningKey = struct {
             s[2 * n .. 3 * n],
             s[5 * n .. 9 * n],
         );
+        if (fault.enabled) fault.inject(.sampled, std.mem.sliceAsBytes(s[3 * n .. 5 * n]));
         std.mem.copyBackwards(f64, s[4 * n .. 6 * n], s[3 * n .. 5 * n]);
         @memcpy(s[0 .. 4 * n], self.basis[0 .. 4 * n]);
         const b00 = s[0..n];
@@ -382,12 +387,13 @@ fn expectValidSignature(key: *SigningKey, verifying_key: []const u8) !void {
 }
 
 test "a fault in s2 is detected and the signature is zeroed" {
+    if (!fault.enabled) return error.SkipZigTest;
     const pair = testKeyPair();
     try test_key.init(&pair.signing_key);
-    test_fault_s2 = true;
-    defer test_fault_s2 = false;
+    fault.arm(.{ .site = .s2, .index = 0, .bit = 0 });
+    defer _ = fault.disarm();
     try expectFaultDetected(&test_key);
-    test_fault_s2 = false;
+    try std.testing.expect(fault.disarm());
     try expectValidSignature(&test_key, &pair.verifying_key);
 }
 

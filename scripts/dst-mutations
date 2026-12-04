@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# Usage: scripts/dst-mutations [NAME...]
+# Applies each mutation of dst/mutations.txt (or the named ones) to a temporary copy of the
+# repository, runs the tests and a short simulation sweep there, and reports whether the mutation
+# was killed. Fails if any mutation survives or does not apply.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+ZIG="${ZIG:-zig}"
+root=$(pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+sweep_seeds="${DST_MUTATION_SEEDS:-4}"
+sweep_arguments=(--cases 18 --faults 8)
+names=$(awk '/^name / { print $2 }' dst/mutations.txt)
+if [ "$#" -gt 0 ]; then names="$*"; fi
+apply() {
+    python3 -I - "$1" "$2" <<'PYTHON'
+import sys
+name, copy = sys.argv[1], sys.argv[2]
+blocks = open("dst/mutations.txt").read().split("\n\n")
+for block in blocks:
+    fields = {"name": [], "file": [], "from": [], "to": []}
+    for line in block.splitlines():
+        key, _, value = line.partition(" ")
+        if key in fields:
+            fields[key].append(value)
+    if fields["name"] == [name]:
+        path = f"{copy}/{fields['file'][0]}"
+        source = open(path).read()
+        old = "\n".join(fields["from"]) + "\n"
+        new = "\n".join(fields["to"]) + "\n" if fields["to"] else ""
+        if source.count(old) != 1:
+            sys.exit(f"{name}: expected one match in {fields['file'][0]}, found {source.count(old)}")
+        open(path, "w").write(source.replace(old, new))
+        sys.exit(0)
+sys.exit(f"{name}: no such mutation")
+PYTHON
+}
+killed=0
+survived=0
+for name in $names; do
+    copy="$work/$name"
+    mkdir -p "$copy"
+    tar -C "$root" --exclude ./.zig-cache --exclude ./zig-out --exclude ./tools/ref/target --exclude ./.git -cf - . | tar -C "$copy" -xf -
+    apply "$name" "$copy"
+    log="$work/$name.log"
+    verdict=survived
+    if ! (cd "$copy" && "$ZIG" build test -Doptimize=ReleaseSafe) >"$log" 2>&1; then
+        if grep -q "^src/.*: error:" "$log"; then
+            echo "error    $name: does not compile"
+            tail -n 5 "$log"
+            exit 1
+        fi
+        verdict="killed (tests)"
+    elif ! (cd "$copy" && scripts/dst-sweep --seeds "$sweep_seeds" -- "${sweep_arguments[@]}") >"$log" 2>&1; then
+        detail=$(grep -m 1 -E '^FAIL|panic' "$log" || true)
+        verdict="killed (dst: ${detail:0:110})"
+    fi
+    if [ "$verdict" = survived ]; then
+        survived=$((survived + 1))
+        echo "SURVIVED $name"
+    else
+        killed=$((killed + 1))
+        printf 'killed   %-36s %s\n' "$name" "${verdict#killed }"
+    fi
+    rm -rf "$copy"
+done
+echo "$killed killed, $survived survived"
+[ "$survived" -eq 0 ]

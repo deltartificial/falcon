@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Usage: tools/ref/generate [directory]                    writes the vectors (default: vectors/)
 #        tools/ref/generate --random LOGN COUNT [LABEL]    prints COUNT random-seed vectors
+#        tools/ref/generate --stdin                        answers the cases of dst/ (see dst/reference.zig)
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 export CARGO_TARGET_DIR="$here/target"

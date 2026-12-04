@@ -49,4 +49,6 @@ else
     printf 'skip  %-44s cargo not found\n' "vectors regenerated from fn-dsa match"
     printf 'skip  %-44s cargo not found\n' "rust bindings"
 fi
+step "fmt dst" "$ZIG" fmt --check dst
+step "dst sweep: 4 seeds x 18 cases, faults" scripts/dst-sweep --seeds 4 -- --cases 18 --faults 8
 exit "$status"

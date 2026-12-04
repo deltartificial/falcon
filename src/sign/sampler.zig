@@ -9,6 +9,10 @@ const scaled = flr.scaled;
 const inverse_two_sigma0_squared = scaled(5435486223186882, -55);
 const log2 = scaled(6243314768165359, -53);
 const inverse_log2 = scaled(6497320848556798, -52);
+/// A rejection round of `next` accepts with probability about 0.58 (1.7 rounds on average, 17 at
+/// most over 672k samples), so an honest basis needs this many with probability below 2^-256. A
+/// corrupted basis (NaN or huge centres) could otherwise loop forever.
+const rejections_max: u32 = 256;
 
 /// 1/sigma, indexed by logn.
 const inverse_sigma = [11]f64{
@@ -65,11 +69,13 @@ const gauss0 = [18][3]u32{
 pub const Sampler = struct {
     prng: Prng,
     logn: u32,
+    /// Set when `next` ran out of rejection rounds: the sampled vector is then worthless.
+    exhausted: bool,
 
     pub fn init(logn: u32, seed: []const u8) Sampler {
         std.debug.assert(logn >= 1);
         std.debug.assert(logn <= 10);
-        return .{ .prng = Prng.init(seed), .logn = logn };
+        return .{ .prng = Prng.init(seed), .logn = logn, .exhausted = false };
     }
 
     pub fn nextBytes(self: *Sampler, out: []u8) void {
@@ -116,14 +122,17 @@ pub const Sampler = struct {
         const r = mu - flr.fromInt(s);
         const dss = (isigma * isigma) * 0.5;
         const ccs = isigma * sigma_min[self.logn];
-        while (true) {
+        var round: u32 = 0;
+        while (round < rejections_max and !self.exhausted) : (round += 1) {
             const sample = self.gaussian0();
             const z = sample.bit + ((sample.bit << 1) - 1) * sample.z0;
             const d = flr.fromInt(z) - r;
             var x = (d * d) * dss;
             x -= flr.fromInt(sample.z0 * sample.z0) * inverse_two_sigma0_squared;
-            if (self.bernoulliExp(x, ccs)) return @as(i32, @truncate(s)) + z;
+            if (self.bernoulliExp(x, ccs)) return @as(i32, @truncate(s)) +% z;
         }
+        self.exhausted = true;
+        return 0;
     }
 
     /// Fast Fourier sampling of (t0, t1) against the Gram matrix [[g00, g01], [adj(g01), g11]].

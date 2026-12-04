@@ -8,6 +8,8 @@ pub const prng = @import("prng.zig");
 pub const keygen = @import("keygen.zig");
 pub const sign = @import("sign.zig");
 pub const verify = @import("verify.zig");
+/// Fault injection, present only when built with `fault_options.enabled` (tests and `dst/`).
+pub const fault = if (@import("fault_options").enabled) @import("fault.zig") else struct {};
 
 pub const HashIdentifier = hash.HashIdentifier;
 pub const KeygenScratch = keygen.Scratch;

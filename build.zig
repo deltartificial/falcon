@@ -18,10 +18,19 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
+    module.addOptions("fault_options", faultOptions(b, false));
     addTests(b, target, optimize);
     addBench(b, module, target);
     addVectors(b, module, target, optimize);
     addFfi(b, module, target, optimize);
+    addSimulation(b, module, target, optimize);
+}
+
+/// `fault_options.enabled` compiles the fault injection sites of `src/fault.zig` into signing.
+fn faultOptions(b: *std.Build, enabled: bool) *std.Build.Step.Options {
+    const options = b.addOptions();
+    options.addOption(bool, "enabled", enabled);
+    return options;
 }
 
 /// The tests embed the files of `vectors/` as `@embedFile("vectors/<name>")`.
@@ -31,6 +40,7 @@ fn addTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.built
         .target = target,
         .optimize = optimize,
     });
+    test_module.addOptions("fault_options", faultOptions(b, true));
     for (vector_files) |name| {
         const path = b.fmt("vectors/{s}", .{name});
         test_module.addAnonymousImport(path, .{ .root_source_file = b.path(path) });
@@ -130,4 +140,41 @@ fn addHeaderCheck(
     check_module.addCSourceFile(.{ .file = b.path(b.fmt("tests/ffi/{s}", .{name})), .flags = flags });
     check_module.addIncludePath(b.path("include"));
     return b.addObject(.{ .name = name, .root_module = check_module });
+}
+
+/// `zig build dst -- --seed N` runs the simulation against its own library instance with fault
+/// injection compiled in; the fuzz tests of `dst/fuzz.zig` join `zig build test`.
+fn addSimulation(
+    b: *std.Build,
+    module: *std.Build.Module,
+    target: std.Build.ResolvedTarget,
+    optimize: std.builtin.OptimizeMode,
+) void {
+    const faulty_module = b.createModule(.{
+        .root_source_file = b.path("src/root.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    faulty_module.addOptions("fault_options", faultOptions(b, true));
+    const simulation_module = b.createModule(.{
+        .root_source_file = b.path("dst/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "falcon", .module = faulty_module }},
+    });
+    const simulation = b.addExecutable(.{ .name = "dst", .root_module = simulation_module });
+    const run = b.addRunArtifact(simulation);
+    run.setCwd(b.path("."));
+    if (b.args) |arguments| run.addArgs(arguments);
+    const step = b.step("dst", "Deterministic simulation (zig build dst -Doptimize=ReleaseSafe -- --seed N)");
+    step.dependOn(&run.step);
+
+    const fuzz_module = b.createModule(.{
+        .root_source_file = b.path("dst/fuzz.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "falcon", .module = module }},
+    });
+    const fuzz_tests = b.addTest(.{ .root_module = fuzz_module });
+    b.top_level_steps.get("test").?.step.dependOn(&b.addRunArtifact(fuzz_tests).step);
 }
