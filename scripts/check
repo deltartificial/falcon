@@ -18,11 +18,24 @@ step() {
         status=1
     fi
 }
+check_vectors() {
+    local generated
+    generated=$(mktemp -d)
+    tools/ref/generate "$generated" && diff -r --exclude README.md vectors "$generated"
+    local result=$?
+    rm -rf "$generated"
+    return "$result"
+}
 for optimize in Debug ReleaseSafe ReleaseFast; do
     step "test native $optimize" "$ZIG" build test -Doptimize="$optimize"
 done
 step "test x86_64-macos (rosetta) ReleaseFast" "$ZIG" build test -Doptimize=ReleaseFast -Dtarget=x86_64-macos
 step "build x86_64-linux ReleaseFast" "$ZIG" build -Doptimize=ReleaseFast -Dtarget=x86_64-linux
 step "build aarch64-linux ReleaseFast" "$ZIG" build -Doptimize=ReleaseFast -Dtarget=aarch64-linux
-step "fmt" "$ZIG" fmt --check build.zig src bench
+step "fmt" "$ZIG" fmt --check build.zig src bench tools
+if command -v cargo >/dev/null 2>&1; then
+    step "vectors regenerated from fn-dsa match" check_vectors
+else
+    printf 'skip  %-44s cargo not found\n' "vectors regenerated from fn-dsa match"
+fi
 exit "$status"

@@ -77,7 +77,7 @@ pub const VerifyingKey = struct {
     }
 };
 
-const vectors = @embedFile("testdata/verify.txt");
+const vectors = @embedFile("vectors/verify.txt");
 
 fn hexDecode(comptime capacity: usize, text: []const u8, out: *[capacity]u8) []u8 {
     std.debug.assert(text.len % 2 == 0);

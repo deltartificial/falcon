@@ -9,8 +9,9 @@ generate a key pair, 40 random bytes to sign. Key generation runs on integers al
 native `f64` in strict IEEE mode, so a given key, message and seed give the same signature on
 aarch64 and on x86_64.
 
-Keys and signatures match the FN-DSA reference vectors byte for byte (`src/testdata`): 90 known
-answers from n = 4 to n = 1024, raw and pre-hashed messages, checked end to end.
+Keys and signatures match the FN-DSA reference vectors byte for byte (`vectors/`): 90 known
+answers from n = 4 to n = 1024, raw and pre-hashed messages, checked end to end. The vectors are
+written by `tools/ref` from the `fn-dsa` reference crate, so anyone can regenerate or extend them.
 
 Every signature is verified against the public key before it is returned; a signature that does
 not verify, the mark of a fault during signing, is zeroed and reported as `error.FaultDetected`
@@ -30,7 +31,9 @@ Apple M4 Pro, `ReleaseFast`, one core:
 ```sh
 zig build test                           # unit tests and known answers
 zig build bench -Doptimize=ReleaseFast   # the table above
-scripts/check                            # every mode, x86_64 under Rosetta, cross-builds, fmt
+scripts/check                            # every mode, x86_64 under Rosetta, cross-builds, fmt, vectors
+tools/ref/generate                       # rewrite vectors/ from the reference (needs cargo)
+zig build vectors -- FILE...             # check random-seed vectors (see vectors/README.md)
 ```
 
 ## Status
