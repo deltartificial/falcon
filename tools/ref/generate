@@ -2,11 +2,16 @@
 # Usage: tools/ref/generate [directory]                    writes the vectors (default: vectors/)
 #        tools/ref/generate --random LOGN COUNT [LABEL]    prints COUNT random-seed vectors
 #        tools/ref/generate --stdin                        answers the cases of dst/ (see dst/reference.zig)
+# Builds offline unless FALCON_CARGO_OFFLINE=0.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 export CARGO_TARGET_DIR="$here/target"
 export RUSTC_WRAPPER=
-cargo build --quiet --offline --release --locked --manifest-path "$here/Cargo.toml"
+offline=--offline
+if [ "${FALCON_CARGO_OFFLINE:-1}" = 0 ]; then
+    offline=
+fi
+cargo build --quiet $offline --release --locked --manifest-path "$here/Cargo.toml"
 if [ "$#" -eq 0 ]; then
     set -- "$here/../../vectors"
 fi

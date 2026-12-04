@@ -1,7 +1,8 @@
 # C ABI
 
 `zig build` installs `zig-out/lib/libfalcon.a`, the shared library (`libfalcon.so` or
-`libfalcon.dylib`) and `zig-out/include/falcon.h`. The header is C99 and C++ (`extern "C"`), and
+`libfalcon.dylib`) and `zig-out/include/falcon.h`; on Windows, `lib/falcon_static.lib`, the DLL
+in `bin/` and its import library `lib/falcon.lib`. The header is C99 and C++ (`extern "C"`), and
 needs only `stdint.h` and `stddef.h`. The libraries export the `falcon_` functions of
 `tests/ffi/symbols.txt` and nothing else (on macOS, plus the weak `_mh_execute_header` placeholder
 of Zig's standard library, which the final link replaces). They link against libc and need
