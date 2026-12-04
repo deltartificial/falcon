@@ -7,6 +7,8 @@
   `alloc`, `SigningKey::decode`, which boxes the 120 KiB decoded signing key. Without `alloc`, use
   `SigningKey::decode_into` with storage of your own. Nothing else allocates. The `rand_core`
   feature adds `KeyPair::generate_with_rng` and `SigningKey::sign_with_rng` (`rand_core` 0.6).
+  `verify_batch` checks a slice of `BatchItem`s (encoded or decoded keys, both degrees) on every
+  core, with the results of one-by-one verification.
 
 ```rust
 use falcon::{Falcon512, HashId, KeyPair, SigningKey, VerifyingKey};

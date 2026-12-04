@@ -21,6 +21,7 @@ pub fn build(b: *std.Build) void {
     module.addOptions("fault_options", faultOptions(b, false));
     addTests(b, target, optimize);
     addBench(b, module, target);
+    addBenchBatch(b, module, target);
     addVectors(b, module, target, optimize);
     addFfi(b, module, target, optimize);
     addSimulation(b, module, target, optimize);
@@ -62,6 +63,18 @@ fn addBench(b: *std.Build, module: *std.Build.Module, target: std.Build.Resolved
     step.dependOn(&b.addRunArtifact(bench).step);
 }
 
+fn addBenchBatch(b: *std.Build, module: *std.Build.Module, target: std.Build.ResolvedTarget) void {
+    const bench_module = b.createModule(.{
+        .root_source_file = b.path("bench/batch.zig"),
+        .target = target,
+        .optimize = .ReleaseFast,
+        .imports = &.{.{ .name = "falcon", .module = module }},
+    });
+    const bench = b.addExecutable(.{ .name = "bench-batch", .root_module = bench_module });
+    const step = b.step("bench-batch", "Time batch verification across threads (build with -Doptimize=ReleaseFast)");
+    step.dependOn(&b.addRunArtifact(bench).step);
+}
+
 fn addVectors(
     b: *std.Build,
     module: *std.Build.Module,
@@ -93,6 +106,7 @@ fn addFfi(
         .target = target,
         .optimize = optimize,
         .pic = true,
+        .link_libc = true,
         .imports = &.{.{ .name = "falcon", .module = module }},
     });
     const step = b.step("test-ffi", "Run the C tests against the static and the shared library");
@@ -101,6 +115,7 @@ fn addFfi(
         library.installHeader(b.path("include/falcon.h"), "falcon.h");
         b.installArtifact(library);
         step.dependOn(&addFfiTest(b, library, target, optimize).step);
+        step.dependOn(&addFfiBatchTest(b, library, target, optimize).step);
     }
     for ([_][]const u8{ "header_check.c", "header_check.cpp" }) |name| {
         step.dependOn(&addHeaderCheck(b, name, target, optimize).step);
@@ -125,6 +140,23 @@ fn addFfiTest(
     const run = b.addRunArtifact(executable);
     run.addFileArg(b.path("vectors/keygen.txt"));
     run.addFileArg(b.path("vectors/verify.txt"));
+    run.expectExitCode(0);
+    return run;
+}
+
+fn addFfiBatchTest(
+    b: *std.Build,
+    library: *std.Build.Step.Compile,
+    target: std.Build.ResolvedTarget,
+    optimize: std.builtin.OptimizeMode,
+) *std.Build.Step.Run {
+    const test_module = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true });
+    test_module.addCSourceFile(.{ .file = b.path("tests/ffi/test_batch.c"), .flags = &c_flags });
+    test_module.addIncludePath(b.path("include"));
+    test_module.linkLibrary(library);
+    const name = b.fmt("test-ffi-batch-{s}", .{@tagName(library.linkage.?)});
+    const executable = b.addExecutable(.{ .name = name, .root_module = test_module });
+    const run = b.addRunArtifact(executable);
     run.expectExitCode(0);
     return run;
 }

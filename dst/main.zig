@@ -8,6 +8,7 @@ const report = @import("report.zig");
 const case = @import("case.zig");
 const walk = @import("walk.zig");
 const faults = @import("faults.zig");
+const batch = @import("batch.zig");
 const Reference = @import("reference.zig").Reference;
 
 const Options = struct {
@@ -76,6 +77,7 @@ fn runCase(options: *const Options, index: u32, stats: *report.Stats, checking: 
     try case.roundTrips(&state);
     try case.decoderInputs(&state);
     try faults.run(&state, options.faults);
+    try batch.run(&state);
     if (checking and index % options.reference_every == 0) {
         try reference.check(&input, state.signingKey(), state.verifyingKey(), state.signature());
         stats.reference_checks += 1;

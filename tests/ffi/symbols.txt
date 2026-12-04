@@ -6,6 +6,7 @@ falcon_signing_key_decode
 falcon_signing_key_size
 falcon_signing_key_to_verifying_key
 falcon_verify
+falcon_verify_batch
 falcon_verify_decoded
 falcon_verifying_key_decode
 falcon_verifying_key_size

@@ -57,6 +57,10 @@ raw, the digest size otherwise).
   `error.FaultDetected` or `error.SigningFailed` with a zeroed buffer, or a signature that
   verifies under the expected key; anything else fails. After the trials the key must sign as
   before.
+- Batch: 24 items from the case (8 single-bit flips of the signature, each with the encoded and
+  the decoded key, the honest signature both ways, a truncated key and signature, a context over
+  255 bytes, external μ, another context and message) give under `batch.verifyBatch`, with 1, 2
+  and 5 workers, exactly the result of verifying each alone.
 - Reference (`--require-ref`, every R-th case, default 4): keys and signature are compared with
   the `fn-dsa` crate through `tools/ref/generate --stdin` (a sweep builds it once and passes the
   binary with `--ref-tool`). Skipped with a notice without cargo.

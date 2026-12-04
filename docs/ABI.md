@@ -3,7 +3,10 @@
 `zig build` installs `zig-out/lib/libfalcon.a`, the shared library (`libfalcon.so` or
 `libfalcon.dylib`) and `zig-out/include/falcon.h`. The header is C99 and C++ (`extern "C"`), and
 needs only `stdint.h` and `stddef.h`. The libraries export the `falcon_` functions of
-`tests/ffi/symbols.txt` and nothing else, and need nothing beyond libc's memory functions.
+`tests/ffi/symbols.txt` and nothing else (on macOS, plus the weak `_mh_execute_header` placeholder
+of Zig's standard library, which the final link replaces). They link against libc and need
+nothing beyond its memory functions and, for `falcon_verify_batch`, `pthread_create` and
+`pthread_join`: the workers are pthreads, safe inside any libc process.
 
 ## Functions
 
@@ -21,11 +24,30 @@ rejected everywhere, including in key encodings.
 | `falcon_verify(vk, vk_len, sig, sig_len, context, context_len, hash_id, message, message_len)` | Decode the key and verify |
 | `falcon_verifying_key_decode(storage, storage_len, vk, vk_len)` | Decode a verifying key once |
 | `falcon_verify_decoded(storage, sig, sig_len, context, context_len, hash_id, message, message_len)` | Verify with a decoded key |
+| `falcon_verify_batch(items, count, results, workers)` | Verify `count` items on up to `workers` threads |
 
 `hash_id` is `FALCON_HASH_RAW` for a raw message, `FALCON_HASH_SHA256` to `FALCON_HASH_SHAKE256`
 for a message pre-hashed by the caller (its value is the last byte of the hash's NIST OID), or
 `FALCON_HASH_EXTERNAL_MU` for a 64-byte μ computed by the caller. The context is at most 255
 bytes.
+
+## Batches
+
+`falcon_verify_batch` checks many independent signatures, each with its own key, context, hash id
+and message, as a node checks every signature of a block. A `falcon_batch_item` holds pointers and
+lengths, the `hash_id`, and an optional `decoded_verifying_key` (storage from
+`falcon_verifying_key_decode`) used instead of the encoded key when not NULL. `results[i]` is 1
+when `falcon_verify` (or `falcon_verify_decoded`) of item `i` would return `FALCON_OK`, and 0 for
+any other status: a bad item never fails the call. The results do not depend on the worker count,
+the order of the items or the run. The call returns `FALCON_ERROR_INVALID_ARGUMENT` only when
+`items` or `results` is NULL with a non-zero `count`; a `count` of 0 does nothing.
+
+`workers` 0 means one per logical CPU; the count is capped at 64 and at one worker per 4 items, and
+batches under 8 items run on the calling thread alone (threads pay off from about 8 Falcon-512
+items). The calling thread is one of the workers; the others are threads spawned for the call
+with their own 1 MiB stacks, mapped for the call and released at the join; nothing else is
+allocated. If a thread cannot be
+spawned the call goes on with fewer, with the same results.
 
 ## Buffers
 
@@ -69,6 +91,10 @@ Bad input gives a status, never a crash, as long as each pointer is valid for it
 A decoded signing key carries the signing scratch space: one thread at a time per storage, or one
 storage per thread. Verification only reads its inputs: `falcon_verify` and `falcon_verify_decoded`
 may run on any number of threads at once, sharing a decoded verifying key.
+`falcon_verify_batch` blocks until every item is verified and every thread it spawned has exited;
+it is reentrant and may run on several threads at once over shared items and decoded keys, with
+distinct `results`. Items and everything they point to must not change during the call. A failed
+internal assertion in a worker aborts the process, as it would on the calling thread.
 
 ## Hardening
 

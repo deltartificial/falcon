@@ -326,3 +326,55 @@ fn verifyChecked(
     };
     return if (valid) status_ok else status_invalid_signature;
 }
+
+pub const BatchItem = extern struct {
+    verifying_key: ?[*]const u8,
+    verifying_key_length: usize,
+    decoded_verifying_key: ?*const anyopaque,
+    signature: ?[*]const u8,
+    signature_length: usize,
+    context: ?[*]const u8,
+    context_length: usize,
+    message: ?[*]const u8,
+    message_length: usize,
+    hash_id: u32,
+};
+
+comptime {
+    std.debug.assert(@offsetOf(BatchItem, "hash_id") == 9 * @sizeOf(usize));
+    std.debug.assert(@sizeOf(BatchItem) == 10 * @sizeOf(usize));
+}
+
+const BatchTask = struct {
+    items: []const BatchItem,
+    results: []u8,
+
+    pub fn process(self: BatchTask, start: usize, end: usize) void {
+        std.debug.assert(start <= end and end <= self.items.len);
+        for (self.items[start..end], self.results[start..end]) |*item, *result| {
+            result.* = @intFromBool(verifyBatchItem(item) == status_ok);
+        }
+    }
+};
+
+fn verifyBatchItem(item: *const BatchItem) c_int {
+    if (item.decoded_verifying_key) |storage| {
+        return falcon_verify_decoded(storage, item.signature, item.signature_length, item.context, item.context_length, item.hash_id, item.message, item.message_length);
+    }
+    return falcon_verify(item.verifying_key, item.verifying_key_length, item.signature, item.signature_length, item.context, item.context_length, item.hash_id, item.message, item.message_length);
+}
+
+export fn falcon_verify_batch(
+    items_pointer: ?[*]const BatchItem,
+    count: usize,
+    results_pointer: ?[*]u8,
+    workers: c_uint,
+) c_int {
+    if (count == 0) return status_ok;
+    const items = (items_pointer orelse return status_invalid_argument)[0..count];
+    const results = (results_pointer orelse return status_invalid_argument)[0..count];
+    const task: BatchTask = .{ .items = items, .results = results };
+    const worker_count: u32 = @intCast(@min(workers, falcon.batch.workers_max));
+    falcon.batch.forEachRange(task, count, .{ .workers = worker_count });
+    return status_ok;
+}
