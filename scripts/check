@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+ZIG="${ZIG:-zig}"
+status=0
+log=$(mktemp)
+trap 'rm -f "$log"' EXIT
+step() {
+    local name="$1"
+    shift
+    local start
+    start=$(date +%s)
+    if "$@" >"$log" 2>&1; then
+        printf 'green %-44s %ss\n' "$name" "$(($(date +%s) - start))"
+    else
+        printf 'red   %-44s %ss\n' "$name" "$(($(date +%s) - start))"
+        tail -n 40 "$log"
+        status=1
+    fi
+}
+for optimize in Debug ReleaseSafe ReleaseFast; do
+    step "test native $optimize" "$ZIG" build test -Doptimize="$optimize"
+done
+step "test x86_64-macos (rosetta) ReleaseFast" "$ZIG" build test -Doptimize=ReleaseFast -Dtarget=x86_64-macos
+step "build x86_64-linux ReleaseFast" "$ZIG" build -Doptimize=ReleaseFast -Dtarget=x86_64-linux
+step "build aarch64-linux ReleaseFast" "$ZIG" build -Doptimize=ReleaseFast -Dtarget=aarch64-linux
+step "fmt" "$ZIG" fmt --check build.zig src bench
+exit "$status"

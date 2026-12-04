@@ -1,0 +1,349 @@
+const std = @import("std");
+const mp = @import("mp31.zig");
+
+const word_mask: u32 = 0x7FFFFFFF;
+const word_bits = 31;
+
+pub fn mulSmall(m: []u32, x: u32) u32 {
+    std.debug.assert(x < (1 << word_bits));
+    var carry: u32 = 0;
+    for (m) |*word| {
+        const z = @as(u64, word.*) * x + carry;
+        word.* = @as(u32, @truncate(z)) & word_mask;
+        carry = @truncate(z >> word_bits);
+    }
+    return carry;
+}
+
+pub fn modSmallUnsigned(d: []const u32, len: usize, stride: usize, p: u32, p0i: u32, r2: u32) u32 {
+    var x: u32 = 0;
+    const z = mp.half(r2, p);
+    var j = len * stride;
+    while (j > 0) {
+        j -= stride;
+        x = mp.mmul(x, z, p, p0i);
+        x = mp.add(x, mp.setUnsigned(d[j], p), p);
+    }
+    return x;
+}
+
+pub fn modSmallSigned(d: []const u32, len: usize, stride: usize, p: u32, p0i: u32, r2: u32, rx: u32) u32 {
+    if (len == 0) return 0;
+    const r = modSmallUnsigned(d, len, stride, p, p0i, r2);
+    return mp.sub(r, rx & (0 -% (d[stride * (len - 1)] >> 30)), p);
+}
+
+fn addMulSmall(d: []u32, stride: usize, a: []const u32, s: u32) void {
+    var carry: u32 = 0;
+    var j: usize = 0;
+    for (a) |word| {
+        const z = @as(u64, s) * word + d[j] + carry;
+        d[j] = @as(u32, @truncate(z)) & word_mask;
+        j += stride;
+        carry = @truncate(z >> word_bits);
+    }
+    d[j] = carry;
+}
+
+fn normZero(x: []u32, stride: usize, m: []const u32) void {
+    var r: u32 = 0;
+    var bb: u32 = 0;
+    var j = m.len * stride;
+    var i = m.len;
+    while (i > 0) {
+        i -= 1;
+        const mw = m[i];
+        const hmw = (mw >> 1) | (bb << 30);
+        bb = mw & 1;
+        j -= stride;
+        const diff = hmw -% x[j];
+        const cc = ((0 -% diff) >> 31) | mp.topBitMask(diff);
+        r |= cc & ((r & 1) -% 1);
+    }
+    var carry: u32 = 0;
+    const mask = mp.topBitMask(r);
+    j = 0;
+    for (m) |mw| {
+        const xw = x[j] -% (mw & mask) -% carry;
+        x[j] = xw & word_mask;
+        j += stride;
+        carry = xw >> 31;
+    }
+}
+
+pub fn rebuildCrt(xx: []u32, xlen: usize, n: usize, num_sets: usize, normalize_signed: bool, tmp: []u32) void {
+    std.debug.assert(xx.len >= num_sets * n * xlen);
+    std.debug.assert(tmp.len >= xlen);
+    tmp[0] = mp.primes[0].p;
+    for (1..xlen) |i| {
+        const prime = mp.primes[i];
+        for (0..num_sets) |set_index| {
+            const set_base = set_index * n * xlen;
+            for (0..n) |k| {
+                const xq = xx[set_base + k ..];
+                const xp = xq[i * n];
+                const xr = modSmallUnsigned(xq, i, n, prime.p, prime.p0i, prime.r2);
+                const xt = mp.mmul(prime.s, mp.sub(xp, xr, prime.p), prime.p, prime.p0i);
+                addMulSmall(xq, n, tmp[0..i], xt);
+            }
+        }
+        tmp[i] = mulSmall(tmp[0..i], prime.p);
+    }
+    if (!normalize_signed) return;
+    for (0..num_sets) |set_index| {
+        for (0..n) |k| normZero(xx[set_index * n * xlen + k ..], n, tmp[0..xlen]);
+    }
+}
+
+fn negate(a: []u32, ctl: u32) void {
+    const m = ctl >> 1;
+    var carry = ctl;
+    for (a) |*word| {
+        const z = (word.* ^ m) -% carry;
+        carry = z >> 31;
+        word.* = z & word_mask;
+    }
+}
+
+const Factors = struct { xa: i64, xb: i64, ya: i64, yb: i64 };
+
+inline fn linear(aw: u64, bw: u64, x: i64, y: i64) u64 {
+    return aw *% @as(u64, @bitCast(x)) +% bw *% @as(u64, @bitCast(y));
+}
+
+fn coLinDiv31Abs(a: []u32, b: []u32, f: Factors) [2]u32 {
+    std.debug.assert(a.len == b.len);
+    var cca: i64 = 0;
+    var ccb: i64 = 0;
+    for (a, b, 0..) |aw, bw, i| {
+        const za = linear(aw, bw, f.xa, f.xb) +% @as(u64, @bitCast(cca));
+        const zb = linear(aw, bw, f.ya, f.yb) +% @as(u64, @bitCast(ccb));
+        if (i > 0) {
+            a[i - 1] = @as(u32, @truncate(za)) & word_mask;
+            b[i - 1] = @as(u32, @truncate(zb)) & word_mask;
+        }
+        cca = @as(i64, @bitCast(za)) >> word_bits;
+        ccb = @as(i64, @bitCast(zb)) >> word_bits;
+    }
+    a[a.len - 1] = @as(u32, @truncate(@as(u64, @bitCast(cca)))) & word_mask;
+    b[b.len - 1] = @as(u32, @truncate(@as(u64, @bitCast(ccb)))) & word_mask;
+    const nega: u32 = @truncate(@as(u64, @bitCast(cca >> 63)));
+    const negb: u32 = @truncate(@as(u64, @bitCast(ccb >> 63)));
+    negate(a, nega);
+    negate(b, negb);
+    return .{ nega, negb };
+}
+
+fn finishMod(a: []u32, m: []const u32, neg: u32) void {
+    var carry: u32 = 0;
+    for (a, m[0..a.len]) |aw, mw| carry = (aw -% mw -% carry) >> 31;
+    const xm = neg >> 1;
+    const ym = neg | (carry -% 1);
+    carry = neg & 1;
+    for (a, m[0..a.len]) |*aw, mw| {
+        const z = aw.* -% ((mw ^ xm) & ym) -% carry;
+        aw.* = z & word_mask;
+        carry = z >> 31;
+    }
+}
+
+fn coLinMod(a: []u32, b: []u32, m: []const u32, m0i: u32, f: Factors) void {
+    std.debug.assert(a.len == b.len);
+    var cca: i64 = 0;
+    var ccb: i64 = 0;
+    const xa: u32 = @truncate(@as(u64, @bitCast(f.xa)));
+    const xb: u32 = @truncate(@as(u64, @bitCast(f.xb)));
+    const ya: u32 = @truncate(@as(u64, @bitCast(f.ya)));
+    const yb: u32 = @truncate(@as(u64, @bitCast(f.yb)));
+    const fa = ((a[0] *% xa +% b[0] *% xb) *% m0i) & word_mask;
+    const fb = ((a[0] *% ya +% b[0] *% yb) *% m0i) & word_mask;
+    for (0..a.len) |i| {
+        const aw: u64 = a[i];
+        const bw: u64 = b[i];
+        const mw: u64 = m[i];
+        const za = linear(aw, bw, f.xa, f.xb) +% mw *% fa +% @as(u64, @bitCast(cca));
+        const zb = linear(aw, bw, f.ya, f.yb) +% mw *% fb +% @as(u64, @bitCast(ccb));
+        if (i > 0) {
+            a[i - 1] = @as(u32, @truncate(za)) & word_mask;
+            b[i - 1] = @as(u32, @truncate(zb)) & word_mask;
+        }
+        cca = @as(i64, @bitCast(za)) >> word_bits;
+        ccb = @as(i64, @bitCast(zb)) >> word_bits;
+    }
+    a[a.len - 1] = @truncate(@as(u64, @bitCast(cca)));
+    b[b.len - 1] = @truncate(@as(u64, @bitCast(ccb)));
+    finishMod(a, m, @truncate(@as(u64, @bitCast(cca >> 63))));
+    finishMod(b, m, @truncate(@as(u64, @bitCast(ccb >> 63))));
+}
+
+fn negInverse31(x: u32) u32 {
+    var y = 2 -% x;
+    for (0..4) |_| y *%= 2 -% x *% y;
+    return (0 -% y) & word_mask;
+}
+
+pub inline fn bitLength(x: u32) u32 {
+    return 32 - @as(u32, @clz(x));
+}
+
+const Approximation = struct { xa: u64, xb: u64 };
+
+fn topApproximation(a: []const u32, b: []const u32) Approximation {
+    var c0: u32 = 0xFFFFFFFF;
+    var c1: u32 = 0xFFFFFFFF;
+    var cp: u32 = 0xFFFFFFFF;
+    var a0: u32 = 0;
+    var a1: u32 = 0;
+    var b0: u32 = 0;
+    var b1: u32 = 0;
+    var i = a.len;
+    while (i > 0) {
+        i -= 1;
+        const aw = a[i];
+        const bw = b[i];
+        a1 ^= c1 & (a1 ^ aw);
+        a0 ^= c0 & (a0 ^ aw);
+        b1 ^= c1 & (b1 ^ bw);
+        b0 ^= c0 & (b0 ^ bw);
+        cp = c0;
+        c0 = c1;
+        c1 &= (((aw | bw) + 0x7FFFFFFF) >> 31) -% 1;
+    }
+    const s: u5 = @intCast(@clz(a1 | b1 | ((cp & c0) >> 1)));
+    var ha = (a1 << s) | (a0 >> @intCast(31 - @as(u32, s)));
+    var hb = (b1 << s) | (b0 >> @intCast(31 - @as(u32, s)));
+    ha ^= cp & (ha ^ a1);
+    hb ^= cp & (hb ^ b1);
+    ha &= ~c0;
+    hb &= ~c0;
+    return .{ .xa = (@as(u64, ha) << 31) | a[0], .xb = (@as(u64, hb) << 31) | b[0] };
+}
+
+fn reductionFactors(approximation: Approximation) Factors {
+    var xa = approximation.xa;
+    var xb = approximation.xb;
+    var fg0: u64 = 1;
+    var fg1: u64 = 1 << 32;
+    for (0..31) |_| {
+        const a_odd = 0 -% (xa & 1);
+        const swap = a_odd & signMask64(xa -% xb);
+        const t1 = swap & (xa ^ xb);
+        xa ^= t1;
+        xb ^= t1;
+        const t2 = swap & (fg0 ^ fg1);
+        fg0 ^= t2;
+        fg1 ^= t2;
+        xa -%= a_odd & xb;
+        fg0 -%= a_odd & fg1;
+        xa >>= 1;
+        fg1 <<= 1;
+    }
+    fg0 +%= 0x7FFFFFFF7FFFFFFF;
+    fg1 +%= 0x7FFFFFFF7FFFFFFF;
+    return .{
+        .xa = @as(i64, @intCast(fg0 & 0xFFFFFFFF)) - 0x7FFFFFFF,
+        .xb = @as(i64, @intCast(fg0 >> 32)) - 0x7FFFFFFF,
+        .ya = @as(i64, @intCast(fg1 & 0xFFFFFFFF)) - 0x7FFFFFFF,
+        .yb = @as(i64, @intCast(fg1 >> 32)) - 0x7FFFFFFF,
+    };
+}
+
+inline fn signMask64(x: u64) u64 {
+    return @bitCast(@as(i64, @bitCast(x)) >> 63);
+}
+
+inline fn conditionalNegate(x: i64, neg: u32) i64 {
+    const mask: i64 = @as(i64, neg) | (@as(i64, neg) << 32);
+    return x - ((x + x) & mask);
+}
+
+pub fn bezout(u: []u32, v: []u32, x: []const u32, y: []const u32, tmp: []u32) u32 {
+    const len = x.len;
+    if (len == 0) return 0;
+    std.debug.assert(y.len == len and u.len == len and v.len == len);
+    std.debug.assert(tmp.len >= 4 * len);
+    const u_second = u;
+    const v_second = v;
+    const u_first = tmp[0..len];
+    const v_first = tmp[len .. 2 * len];
+    const a = tmp[2 * len .. 3 * len];
+    const b = tmp[3 * len .. 4 * len];
+    @memcpy(a, x);
+    @memcpy(b, y);
+    @memset(u_first, 0);
+    u_first[0] = 1;
+    @memcpy(u_second, y);
+    @memset(v_first, 0);
+    @memcpy(v_second, x);
+    v_second[0] = x[0] -% 1;
+    const x0i = negInverse31(x[0]);
+    const y0i = negInverse31(y[0]);
+    var num = 62 * len + 31;
+    while (num >= 31) {
+        num -= 31;
+        var f = reductionFactors(topApproximation(a, b));
+        const negs = coLinDiv31Abs(a, b, f);
+        f.xa = conditionalNegate(f.xa, negs[0]);
+        f.xb = conditionalNegate(f.xb, negs[0]);
+        f.ya = conditionalNegate(f.ya, negs[1]);
+        f.yb = conditionalNegate(f.yb, negs[1]);
+        coLinMod(u_first, u_second, y, y0i, f);
+        coLinMod(v_first, v_second, x, x0i, f);
+    }
+    var r = b[0] ^ 1;
+    for (b[1..]) |word| r |= word;
+    r |= (x[0] & y[0] & 1) ^ 1;
+    return ((r | (0 -% r)) >> 31) -% 1;
+}
+
+pub fn addScaledMulSmall(x: []u32, xlen: usize, y: []const u32, ylen: usize, stride: usize, k: i32, sch: u32, scl: u32) void {
+    if (ylen == 0 or sch >= xlen) return;
+    std.debug.assert(scl < word_bits);
+    const shift: u5 = @intCast(scl);
+    const back_shift: u5 = @intCast(word_bits - scl);
+    const ysign = (0 -% (y[(ylen - 1) * stride] >> 30)) >> 1;
+    var tw: u32 = 0;
+    var carry: i32 = 0;
+    const offset = sch * stride;
+    var i = offset;
+    for (sch..xlen) |u| {
+        const wy = if (u < sch + ylen) y[i - offset] else ysign;
+        const wys = ((wy << shift) & word_mask) | tw;
+        tw = wy >> back_shift;
+        const z = @as(i64, wys) * @as(i64, k) + @as(i64, x[i]) + @as(i64, carry);
+        x[i] = @as(u32, @truncate(@as(u64, @bitCast(z)))) & word_mask;
+        carry = @truncate(z >> word_bits);
+        i += stride;
+    }
+}
+
+pub fn subScaled(x: []u32, xlen: usize, y: []const u32, ylen: usize, stride: usize, sch: u32, scl: u32) void {
+    if (ylen == 0 or sch >= xlen) return;
+    std.debug.assert(scl < word_bits);
+    const shift: u5 = @intCast(scl);
+    const back_shift: u5 = @intCast(word_bits - scl);
+    const ysign = (0 -% (y[(ylen - 1) * stride] >> 30)) >> 1;
+    var tw: u32 = 0;
+    var carry: u32 = 0;
+    const offset = sch * stride;
+    var i = offset;
+    for (sch..xlen) |u| {
+        const wy = if (u < sch + ylen) y[i - offset] else ysign;
+        const wys = ((wy << shift) & word_mask) | tw;
+        tw = wy >> back_shift;
+        const z = x[i] -% wys -% carry;
+        x[i] = z & word_mask;
+        carry = z >> 31;
+        i += stride;
+    }
+}
+
+test "bezout of small coprime values" {
+    var u: [1]u32 = undefined;
+    var v: [1]u32 = undefined;
+    var tmp: [4]u32 = undefined;
+    const x = [_]u32{35};
+    const y = [_]u32{51};
+    try std.testing.expectEqual(@as(u32, 0xFFFFFFFF), bezout(&u, &v, &x, &y, &tmp));
+    try std.testing.expectEqual(@as(i64, 1), @as(i64, x[0]) * u[0] - @as(i64, y[0]) * v[0]);
+}

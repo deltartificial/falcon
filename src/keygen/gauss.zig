@@ -1,0 +1,46 @@
+const std = @import("std");
+const Prng = @import("../prng.zig").Prng;
+
+const distribution_512 = [_]u16{
+    29543, 23286, 17574, 12669, 8706, 5692, 3535, 2083, 1164,
+    615,   308,   146,   65,    28,   11,   4,    1,
+};
+
+const distribution_1024 = [_]u16{
+    28207, 19623, 12472, 7198, 3753, 1761,
+    742,   280,   94,    28,   8,    2,
+};
+
+const coefficient_limit = 127;
+
+fn sampleOne(rng: *Prng, table: []const u16) u32 {
+    const u: u32 = rng.nextU16();
+    const v = u >> 1;
+    var a: u32 = 0;
+    for (table) |entry| a -%= (v -% entry) & 0xFFFF0000;
+    return a -% ((a << 1) & (0 -% (u & 1)));
+}
+
+pub fn sampleF(logn: u32, rng: *Prng, f: []i8) void {
+    std.debug.assert(logn >= 1 and logn <= 10);
+    const n = @as(usize, 1) << @intCast(logn);
+    std.debug.assert(f.len == n);
+    const table: []const u16 = if (logn == 10) &distribution_1024 else &distribution_512;
+    const repeat: usize = if (logn == 10) 1 else @as(usize, 1) << @intCast(9 - logn);
+    var parity: u32 = 0;
+    var i: usize = 0;
+    while (i < n) {
+        var aa: u32 = 0;
+        for (0..repeat) |_| aa +%= sampleOne(rng, table);
+        const value = @as(i32, @bitCast(aa)) >> 16;
+        if (value < -coefficient_limit or value > coefficient_limit) continue;
+        const bits: u32 = @bitCast(value);
+        if (i == n - 1) {
+            if ((parity ^ bits) & 1 != 1) continue;
+        } else {
+            parity ^= bits;
+        }
+        f[i] = @intCast(value);
+        i += 1;
+    }
+}
