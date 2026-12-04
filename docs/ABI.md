@@ -9,6 +9,11 @@ of Zig's standard library, which the final link replaces). They link against lib
 nothing beyond its memory functions and, for `falcon_verify_batch`, `pthread_create` and
 `pthread_join`: the workers are pthreads, safe inside any libc process.
 
+`zig build wasm` builds the same functions except `falcon_verify_batch` for wasm32-freestanding
+(single-threaded, simd128) into `zig-out/wasm/falcon.wasm`. It imports nothing and exports its
+`memory` and `__heap_base`: the caller places every buffer above `__heap_base` and grows the
+memory as needed. Bindings: [bindings/](../bindings).
+
 ## Functions
 
 Degrees are passed as `logn`: `FALCON_LOGN_512` (9) or `FALCON_LOGN_1024` (10). Toy degrees are

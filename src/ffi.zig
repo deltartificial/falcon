@@ -1,6 +1,7 @@
 //! C ABI over the falcon module; mirrored by include/falcon.h.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const falcon = @import("falcon");
 
 const SigningKey = falcon.SigningKey;
@@ -364,12 +365,16 @@ fn verifyBatchItem(item: *const BatchItem) c_int {
     return falcon_verify(item.verifying_key, item.verifying_key_length, item.signature, item.signature_length, item.context, item.context_length, item.hash_id, item.message, item.message_length);
 }
 
-export fn falcon_verify_batch(
+comptime {
+    if (!builtin.single_threaded) @export(&falcon_verify_batch, .{ .name = "falcon_verify_batch" });
+}
+
+fn falcon_verify_batch(
     items_pointer: ?[*]const BatchItem,
     count: usize,
     results_pointer: ?[*]u8,
     workers: c_uint,
-) c_int {
+) callconv(.c) c_int {
     if (count == 0) return status_ok;
     const items = (items_pointer orelse return status_invalid_argument)[0..count];
     const results = (results_pointer orelse return status_invalid_argument)[0..count];

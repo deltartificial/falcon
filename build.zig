@@ -24,6 +24,7 @@ pub fn build(b: *std.Build) void {
     addBenchBatch(b, module, target);
     addVectors(b, module, target, optimize);
     addFfi(b, module, target, optimize);
+    addWasm(b);
     addSimulation(b, module, target, optimize);
 }
 
@@ -111,7 +112,8 @@ fn addFfi(
     });
     const step = b.step("test-ffi", "Run the C tests against the static and the shared library");
     for ([_]std.builtin.LinkMode{ .static, .dynamic }) |linkage| {
-        const library = b.addLibrary(.{ .name = "falcon", .root_module = ffi_module, .linkage = linkage });
+        // LLVM: the self-hosted x86_64 backend of Zig 0.15.2 can write a malformed libfalcon.a.
+        const library = b.addLibrary(.{ .name = "falcon", .root_module = ffi_module, .linkage = linkage, .use_llvm = true });
         library.installHeader(b.path("include/falcon.h"), "falcon.h");
         // On Windows the static library and the import library of the DLL are both falcon.lib.
         const windows_static = linkage == .static and target.result.os.tag == .windows;
@@ -125,6 +127,40 @@ fn addFfi(
     for ([_][]const u8{ "header_check.c", "header_check.cpp" }) |name| {
         step.dependOn(&addHeaderCheck(b, name, target, optimize).step);
     }
+}
+
+/// The C ABI as zig-out/wasm/falcon.wasm for wasm32-freestanding (simd128), single-threaded, so
+/// without `falcon_verify_batch`. It exports its memory and `__heap_base`, above which the caller
+/// manages every buffer.
+fn addWasm(b: *std.Build) void {
+    const target = b.resolveTargetQuery(.{
+        .cpu_arch = .wasm32,
+        .os_tag = .freestanding,
+        .cpu_features_add = std.Target.wasm.featureSet(&.{.simd128}),
+    });
+    const wasm_falcon = b.createModule(.{
+        .root_source_file = b.path("src/root.zig"),
+        .target = target,
+        .optimize = .ReleaseFast,
+        .single_threaded = true,
+        .strip = true,
+    });
+    wasm_falcon.addOptions("fault_options", faultOptions(b, false));
+    const wasm_module = b.createModule(.{
+        .root_source_file = b.path("src/ffi.zig"),
+        .target = target,
+        .optimize = .ReleaseFast,
+        .single_threaded = true,
+        .strip = true,
+        .imports = &.{.{ .name = "falcon", .module = wasm_falcon }},
+    });
+    const wasm = b.addExecutable(.{ .name = "falcon", .root_module = wasm_module });
+    wasm.entry = .disabled;
+    wasm.rdynamic = true;
+    wasm_module.export_symbol_names = &.{"__heap_base"};
+    const install = b.addInstallArtifact(wasm, .{ .dest_dir = .{ .override = .{ .custom = "wasm" } } });
+    const step = b.step("wasm", "Build zig-out/wasm/falcon.wasm (wasm32-freestanding, ReleaseFast)");
+    step.dependOn(&install.step);
 }
 
 const c_flags = [_][]const u8{ "-std=c99", "-Wall", "-Wextra", "-Werror", "-pedantic" };

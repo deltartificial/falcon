@@ -67,6 +67,31 @@ else
     printf 'skip  %-44s cargo not found\n' "vectors regenerated from fn-dsa match"
     printf 'skip  %-44s cargo not found\n' "rust bindings"
 fi
+# binding NAME TOOL FUNCTION: runs FUNCTION when TOOL is installed; CI requires it.
+binding() {
+    if command -v "$2" >/dev/null 2>&1; then
+        step "$1" "$3"
+    elif [ -n "${CI:-}" ]; then
+        printf 'red   %-44s %s not found (required in CI)\n' "$1" "$2"
+        status=1
+    else
+        printf 'skip  %-44s %s not found\n' "$1" "$2"
+    fi
+}
+check_go() {
+    "$ZIG" build -Doptimize=ReleaseFast &&
+        (cd bindings/go && test -z "$(gofmt -l .)" && go vet ./... && go test -count=1 ./...)
+}
+check_python() {
+    "$ZIG" build -Doptimize=ReleaseFast &&
+        (cd bindings/python && python3 -m unittest discover -s tests)
+}
+check_node() {
+    "$ZIG" build wasm --prefix bindings/node && node --test bindings/node/test/*.test.js
+}
+binding "go bindings" go check_go
+binding "python bindings" python3 check_python
+binding "node bindings (wasm)" node check_node
 step "fmt dst" "$ZIG" fmt --check dst
 step "dst sweep: 4 seeds x 18 cases, faults" scripts/dst-sweep --seeds 4 -- --cases 18 --faults 8
 exit "$status"

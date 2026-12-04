@@ -3,13 +3,17 @@
 #        scripts/version check       checks that every manifest carries it
 #        scripts/version set X.Y.Z   writes X.Y.Z into build.zig.zon and every manifest
 # build.zig.zon is the source of truth. The other manifests: the Rust workspace version
-# (bindings/rust/Cargo.toml) and its packages in bindings/rust/Cargo.lock.
+# (bindings/rust/Cargo.toml) and its packages in bindings/rust/Cargo.lock, the Python project
+# (bindings/python/pyproject.toml) and the Node package (bindings/node/package.json). The Go module
+# has none: Go takes its version from a bindings/go/vX.Y.Z tag.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 zon=build.zig.zon
 workspace=bindings/rust/Cargo.toml
 lock=bindings/rust/Cargo.lock
 packages="falcon falcon-sys"
+pyproject=bindings/python/pyproject.toml
+package_json=bindings/node/package.json
 
 zon_version() {
     sed -n 's/^    \.version = "\([^"]*\)",$/\1/p' "$zon"
@@ -21,6 +25,13 @@ workspace_version() {
 lock_version() {
     awk -v name="$1" '/^name = "/ { current = $3; gsub(/"/, "", current) }
         current == name && /^version = "/ { gsub(/^version = "|"$/, ""); print; current = "" }' "$lock"
+}
+pyproject_version() {
+    awk '/^\[/ { section = $0 } section == "[project]" && /^version = "/ {
+        gsub(/^version = "|"$/, ""); print }' "$pyproject"
+}
+package_json_version() {
+    sed -n 's/^  "version": "\([^"]*\)",$/\1/p' "$package_json"
 }
 # rewrite FILE AWK_PROGRAM [AWK_ARGUMENTS...]: replaces FILE with the program's output.
 rewrite() {
@@ -45,6 +56,16 @@ check() {
         echo "$workspace: workspace.package version '$found', $zon has '$expected'" >&2
         status=1
     fi
+    found=$(pyproject_version)
+    if [ "$found" != "$expected" ]; then
+        echo "$pyproject: project version '$found', $zon has '$expected'" >&2
+        status=1
+    fi
+    found=$(package_json_version)
+    if [ "$found" != "$expected" ]; then
+        echo "$package_json: version '$found', $zon has '$expected'" >&2
+        status=1
+    fi
     for package in $packages; do
         found=$(lock_version "$package")
         if [ "$found" != "$expected" ]; then
@@ -67,6 +88,11 @@ set_version() {
     rewrite "$workspace" '/^\[/ { section = $0 }
         section == "[workspace.package]" && /^version = "/ { $0 = "version = \"" version "\"" }
         { print }' -v version="$version"
+    rewrite "$pyproject" '/^\[/ { section = $0 }
+        section == "[project]" && /^version = "/ { $0 = "version = \"" version "\"" }
+        { print }' -v version="$version"
+    rewrite "$package_json" '/^  "version": "[^"]*",$/ { $0 = "  \"version\": \"" version "\"," } { print }' \
+        -v version="$version"
     for package in $packages; do
         rewrite "$lock" '/^name = "/ { current = $3; gsub(/"/, "", current) }
             current == name && /^version = "/ { $0 = "version = \"" version "\""; current = "" }

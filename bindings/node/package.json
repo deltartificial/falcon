@@ -1,0 +1,26 @@
+{
+  "name": "falcon-wasm",
+  "version": "0.0.1",
+  "description": "FN-DSA (Falcon) signatures: the Zig library compiled to WebAssembly",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./falcon.d.ts",
+      "default": "./falcon.js"
+    }
+  },
+  "files": [
+    "falcon.js",
+    "falcon.d.ts",
+    "wasm/falcon.wasm"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "cd ../.. && zig build wasm --prefix bindings/node",
+    "test": "node --test test/*.test.js",
+    "bench": "node bench.js"
+  }
+}
