@@ -92,6 +92,15 @@ check_node() {
 binding "go bindings" go check_go
 binding "python bindings" python3 check_python
 binding "node bindings (wasm)" node check_node
+# The Lean 4 model of verification (formal/), run on the vectors. FALCON_FORMAL=0 skips it.
+check_formal() {
+    (cd formal && lake build && lake exe check)
+}
+if [ "${FALCON_FORMAL:-1}" = 0 ]; then
+    printf 'skip  %-44s FALCON_FORMAL=0\n' "formal: Lean model on the vectors"
+else
+    binding "formal: Lean model on the vectors" lake check_formal
+fi
 step "fmt dst" "$ZIG" fmt --check dst
 step "dst sweep: 4 seeds x 18 cases, faults" scripts/dst-sweep --seeds 4 -- --cases 18 --faults 8
 exit "$status"
