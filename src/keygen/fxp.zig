@@ -98,6 +98,47 @@ fn divide(x_signed: u64, y_signed: u64) u64 {
     return (quotient ^ s) -% s;
 }
 
+pub const division_lanes = 4;
+pub const Words = @Vector(division_lanes, u64);
+
+inline fn signMaskLanes(x: Words) Words {
+    return @bitCast(@as(@Vector(division_lanes, i64), @bitCast(x)) >> @splat(63));
+}
+
+inline fn notBelowLanes(num: Words, y: Words) Words {
+    return @bitCast((@as(@Vector(division_lanes, i64), @bitCast(num -% y)) >> @splat(63)) + @as(@Vector(division_lanes, i64), @splat(1)));
+}
+
+/// `divide` on each lane: x / y for fixed-point values given by their bits.
+pub fn divideLanes(x_signed: Words, y_signed: Words) Words {
+    const zero: Words = @splat(0);
+    const sx = signMaskLanes(x_signed);
+    const x = (x_signed ^ sx) -% sx;
+    const sy = signMaskLanes(y_signed);
+    const y = (y_signed ^ sy) -% sy;
+    var quotient: Words = zero;
+    var num = x >> @splat(31);
+    var i: u32 = 63;
+    while (i >= 33) : (i -= 1) {
+        const b = notBelowLanes(num, y);
+        quotient |= b << @splat(@as(u6, @intCast(i)));
+        num -%= y & (zero -% b);
+        num <<= @splat(1);
+        num |= (x >> @splat(@as(u6, @intCast(i - 33)))) & @as(Words, @splat(1));
+    }
+    i = 33;
+    while (i > 0) {
+        i -= 1;
+        const b = notBelowLanes(num, y);
+        quotient |= b << @splat(@as(u6, @intCast(i)));
+        num -%= y & (zero -% b);
+        num <<= @splat(1);
+    }
+    quotient +%= notBelowLanes(num, y);
+    const s = sx ^ sy;
+    return (quotient ^ s) -% s;
+}
+
 pub const Fxc = struct {
     re: Fxr,
     im: Fxr,
@@ -144,6 +185,13 @@ test "fft root table digest" {
     var expected: [32]u8 = undefined;
     _ = try std.fmt.hexToBytes(&expected, "e0746da83816f05bd5a3bbe0867bba11ee2bab9cd781780ce4d205d6c51b03d9");
     try std.testing.expectEqualSlices(u8, &expected, &digest);
+}
+
+test "division on lanes matches the scalar division" {
+    const numerators = [_]u64{ 7 << 32, 0xFFFFFFF900000000, 123456789123, 1 << 62 };
+    const denominators = [_]u64{ 2 << 32, 3 << 32, 0xFFFFFFFFFA1CB848, 5 };
+    const lanes = divideLanes(numerators, denominators);
+    for (numerators, denominators, 0..) |x, y, lane| try std.testing.expectEqual(divide(x, y), lanes[lane]);
 }
 
 test "fixed point division and rounding" {

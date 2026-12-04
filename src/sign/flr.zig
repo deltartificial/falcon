@@ -40,17 +40,17 @@ const expm_coefficients = [_]u64{
     0x8000000000000000,
 };
 
-fn multiplyHigh(x: u64, y: u64) u64 {
+inline fn multiplyHigh(x: u64, y: u64) u64 {
     return @truncate((@as(u128, x) * @as(u128, y)) >> 64);
 }
 
-fn scaleToU64(x: f64) u64 {
+inline fn scaleToU64(x: f64) u64 {
     const word: u64 = @bitCast(trunc(x * two_pow_63));
     return word << 1;
 }
 
 /// Approximation of ccs*exp(-x), scaled by 2^63, for x in [0, log(2)).
-pub fn expmP63(x: f64, ccs: f64) u64 {
+pub inline fn expmP63(x: f64, ccs: f64) u64 {
     const z = scaleToU64(x);
     var y: u64 = expm_coefficients[0];
     for (expm_coefficients[1..]) |coefficient| {

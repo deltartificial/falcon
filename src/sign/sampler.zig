@@ -66,6 +66,76 @@ const gauss0 = [18][3]u32{
     .{ 0, 0, 129 },
 };
 
+/// The table padded to whole vectors with zero rows, which never borrow; one lane per row.
+const gauss0_lanes = 20;
+const Lanes = @Vector(gauss0_lanes, u32);
+const gauss0_high = gauss0Limb(0);
+const gauss0_middle = gauss0Limb(1);
+const gauss0_low = gauss0Limb(2);
+
+fn gauss0Limb(comptime limb: usize) Lanes {
+    var lanes = [_]u32{0} ** gauss0_lanes;
+    for (gauss0, 0..) |row, index| lanes[index] = row[limb];
+    return lanes;
+}
+
+/// An attempt reads 10 bytes for gaussian0, then compares up to 8 with the Bernoulli threshold.
+const gaussian_bytes = 10;
+const bernoulli_bytes = 8;
+const attempt_bytes_max = gaussian_bytes + bernoulli_bytes;
+/// Bytes of an attempt decided on its first Bernoulli byte (all but 1 in 256).
+const attempt_stride = gaussian_bytes + 1;
+/// Two attempts are evaluated together, the second where it starts if the first takes one stride.
+const window_bytes = attempt_stride + attempt_bytes_max;
+
+comptime {
+    std.debug.assert(window_bytes <= Prng.reserve_max);
+}
+
+const Attempt = struct { accepted: bool, z: i32, length: usize };
+
+/// Half-Gaussian sample z0 >= 0 and a uniform bit.
+inline fn gaussian0(bytes: *const [gaussian_bytes]u8) struct { z0: i32, bit: i32 } {
+    const low = std.mem.readInt(u64, bytes[0..8], .little);
+    const high = std.mem.readInt(u16, bytes[8..10], .little);
+    const bit: i32 = @intCast(low & 1);
+    const v0: u32 = (@as(u32, @truncate(low)) >> 1) & 0x00FFFFFF;
+    const v1: u32 = @as(u32, @truncate(low >> 25)) & 0x00FFFFFF;
+    const v2: u32 = @as(u32, @truncate(low >> 49)) | (@as(u32, high) << 15);
+    var carry = (@as(Lanes, @splat(v0)) -% gauss0_low) >> @splat(31);
+    carry = (@as(Lanes, @splat(v1)) -% gauss0_middle -% carry) >> @splat(31);
+    carry = (@as(Lanes, @splat(v2)) -% gauss0_high -% carry) >> @splat(31);
+    return .{ .z0 = @intCast(@reduce(.Add, carry)), .bit = bit };
+}
+
+/// Threshold for a Bernoulli bit of probability ccs*exp(-x), x >= 0: the bit is set when the
+/// next 8 bytes, read big-endian, are below it.
+inline fn bernoulliThreshold(x: f64, ccs: f64) u64 {
+    const s = flr.trunc(x * inverse_log2);
+    const r = x - flr.fromInt(s) * log2;
+    const sw: u32 = @truncate(@as(u64, @bitCast(s)));
+    const shift: u6 = @intCast((sw | ((63 -% sw) >> 16)) & 63);
+    return ((flr.expmP63(r, ccs) << 1) -% 1) >> shift;
+}
+
+/// One rejection attempt on the bytes at its offset. The Bernoulli bytes are compared from the
+/// first and the attempt ends at the first that differs from the threshold, as a byte-wise read.
+inline fn attempt(bytes: *const [attempt_bytes_max]u8, r: f64, dss: f64, ccs: f64) Attempt {
+    const sample = gaussian0(bytes[0..gaussian_bytes]);
+    const z = sample.bit + ((sample.bit << 1) - 1) * sample.z0;
+    const d = flr.fromInt(z) - r;
+    var x = (d * d) * dss;
+    x -= flr.fromInt(sample.z0 * sample.z0) * inverse_two_sigma0_squared;
+    const threshold = bernoulliThreshold(x, ccs);
+    const drawn = std.mem.readInt(u64, bytes[gaussian_bytes..attempt_bytes_max], .big);
+    const equal_bytes: usize = @clz(drawn ^ threshold) >> 3;
+    return .{
+        .accepted = drawn < threshold,
+        .z = z,
+        .length = gaussian_bytes + @min(equal_bytes + 1, bernoulli_bytes),
+    };
+}
+
 pub const Sampler = struct {
     prng: Prng,
     logn: u32,
@@ -82,40 +152,6 @@ pub const Sampler = struct {
         self.prng.nextBytes(out);
     }
 
-    /// Half-Gaussian sample z0 >= 0 and a uniform bit.
-    fn gaussian0(self: *Sampler) struct { z0: i32, bit: i32 } {
-        const low = self.prng.nextU64();
-        const high = self.prng.nextU16();
-        const bit: i32 = @intCast(low & 1);
-        const v0: u32 = (@as(u32, @truncate(low)) >> 1) & 0x00FFFFFF;
-        const v1: u32 = @as(u32, @truncate(low >> 25)) & 0x00FFFFFF;
-        const v2: u32 = @as(u32, @truncate(low >> 49)) | (@as(u32, high) << 15);
-        var z0: i32 = 0;
-        for (gauss0) |limbs| {
-            var carry = (v0 -% limbs[2]) >> 31;
-            carry = (v1 -% limbs[1] -% carry) >> 31;
-            carry = (v2 -% limbs[0] -% carry) >> 31;
-            z0 += @intCast(carry);
-        }
-        return .{ .z0 = z0, .bit = bit };
-    }
-
-    /// Bernoulli bit with probability ccs*exp(-x), for x >= 0.
-    fn bernoulliExp(self: *Sampler, x: f64, ccs: f64) bool {
-        const s = flr.trunc(x * inverse_log2);
-        const r = x - flr.fromInt(s) * log2;
-        const sw: u32 = @truncate(@as(u64, @bitCast(s)));
-        const shift: u6 = @intCast((sw | ((63 -% sw) >> 16)) & 63);
-        const z = ((flr.expmP63(r, ccs) << 1) -% 1) >> shift;
-        var index: u6 = 0;
-        while (index < 8) : (index += 1) {
-            const w = self.prng.nextU8();
-            const expected: u8 = @truncate(z >> (56 - (index << 3)));
-            if (w != expected) return w < expected;
-        }
-        return false;
-    }
-
     /// Integer sample from a discrete Gaussian of centre mu and inverse deviation isigma.
     pub fn next(self: *Sampler, mu: f64, isigma: f64) i32 {
         const s = flr.floor(mu);
@@ -123,13 +159,22 @@ pub const Sampler = struct {
         const dss = (isigma * isigma) * 0.5;
         const ccs = isigma * sigma_min[self.logn];
         var round: u32 = 0;
-        while (round < rejections_max and !self.exhausted) : (round += 1) {
-            const sample = self.gaussian0();
-            const z = sample.bit + ((sample.bit << 1) - 1) * sample.z0;
-            const d = flr.fromInt(z) - r;
-            var x = (d * d) * dss;
-            x -= flr.fromInt(sample.z0 * sample.z0) * inverse_two_sigma0_squared;
-            if (self.bernoulliExp(x, ccs)) return @as(i32, @truncate(s)) +% z;
+        while (round < rejections_max and !self.exhausted) {
+            self.prng.reserve(window_bytes);
+            const window = self.prng.peek(window_bytes);
+            const first = attempt(window[0..attempt_bytes_max], r, dss, ccs);
+            const second = attempt(window[attempt_stride..][0..attempt_bytes_max], r, dss, ccs);
+            if (round + 1 < rejections_max and first.length == attempt_stride and second.length == attempt_stride) {
+                self.prng.skip(attempt_stride);
+                if (first.accepted) return @as(i32, @truncate(s)) +% first.z;
+                self.prng.skip(attempt_stride);
+                if (second.accepted) return @as(i32, @truncate(s)) +% second.z;
+                round += 2;
+                continue;
+            }
+            self.prng.skip(first.length);
+            if (first.accepted) return @as(i32, @truncate(s)) +% first.z;
+            round += 1;
         }
         self.exhausted = true;
         return 0;
@@ -140,11 +185,21 @@ pub const Sampler = struct {
     pub fn fastFourierSample(self: *Sampler, t0: []f64, t1: []f64, g00: []f64, g01: []f64, g11: []f64, tmp: []f64) void {
         const n = @as(usize, 1) << @intCast(self.logn);
         std.debug.assert(tmp.len >= 4 * n);
-        self.sampleLevel(self.logn, t0, t1, g00, g01, g11, tmp);
+        switch (self.logn) {
+            inline 1...10 => |logn| self.sampleLevel(logn, t0, t1, g00, g01, g11, tmp),
+            else => unreachable,
+        }
     }
 
-    fn sampleLevel(self: *Sampler, logn: u32, t0: []f64, t1: []f64, g00: []f64, g01: []f64, g11: []f64, tmp: []f64) void {
-        if (logn == 1) return self.sampleLeaf(t0, t1, g00, g01, g11);
+    fn sampleLevel(self: *Sampler, comptime logn: u32, t0: []f64, t1: []f64, g00: []f64, g01: []f64, g11: []f64, tmp: []f64) void {
+        if (logn == 1) {
+            self.sampleLeaf(t0, t1, g00, g01, g11);
+        } else {
+            self.sampleSplit(logn, t0, t1, g00, g01, g11, tmp);
+        }
+    }
+
+    fn sampleSplit(self: *Sampler, comptime logn: u32, t0: []f64, t1: []f64, g00: []f64, g01: []f64, g11: []f64, tmp: []f64) void {
         const n = @as(usize, 1) << @intCast(logn);
         const hn = n >> 1;
 
@@ -213,4 +268,63 @@ fn splitSelfAdjointInPlace(logn: u32, g: []f64, tmp: []f64) void {
     const hn = n >> 1;
     fft.splitSelfAdjoint(logn, tmp[0..hn], tmp[hn..n], g);
     @memcpy(g[0..n], tmp[0..n]);
+}
+
+/// The sampler as specified: one attempt at a time, the Bernoulli bytes read one by one.
+const ReferenceSampler = struct {
+    prng: Prng,
+    logn: u32,
+
+    fn next(self: *ReferenceSampler, mu: f64, isigma: f64) i32 {
+        const s = flr.floor(mu);
+        const r = mu - flr.fromInt(s);
+        const dss = (isigma * isigma) * 0.5;
+        const ccs = isigma * sigma_min[self.logn];
+        while (true) {
+            const low = self.prng.nextU64();
+            const high = self.prng.nextU16();
+            const bit: i32 = @intCast(low & 1);
+            const v0: u32 = (@as(u32, @truncate(low)) >> 1) & 0x00FFFFFF;
+            const v1: u32 = @as(u32, @truncate(low >> 25)) & 0x00FFFFFF;
+            const v2: u32 = @as(u32, @truncate(low >> 49)) | (@as(u32, high) << 15);
+            var z0: i32 = 0;
+            for (gauss0) |limbs| {
+                var carry = (v0 -% limbs[2]) >> 31;
+                carry = (v1 -% limbs[1] -% carry) >> 31;
+                carry = (v2 -% limbs[0] -% carry) >> 31;
+                z0 += @intCast(carry);
+            }
+            const z = bit + ((bit << 1) - 1) * z0;
+            const d = flr.fromInt(z) - r;
+            var x = (d * d) * dss;
+            x -= flr.fromInt(z0 * z0) * inverse_two_sigma0_squared;
+            if (self.bernoulliExp(x, ccs)) return @as(i32, @truncate(s)) +% z;
+        }
+    }
+
+    fn bernoulliExp(self: *ReferenceSampler, x: f64, ccs: f64) bool {
+        const s = flr.trunc(x * inverse_log2);
+        const r = x - flr.fromInt(s) * log2;
+        const sw: u32 = @truncate(@as(u64, @bitCast(s)));
+        const shift: u6 = @intCast((sw | ((63 -% sw) >> 16)) & 63);
+        const z = ((flr.expmP63(r, ccs) << 1) -% 1) >> shift;
+        var index: u6 = 0;
+        while (index < 8) : (index += 1) {
+            const w = self.prng.nextU8();
+            const expected: u8 = @truncate(z >> (56 - (index << 3)));
+            if (w != expected) return w < expected;
+        }
+        return false;
+    }
+};
+
+test "samples and stream use match the one-attempt-at-a-time sampler" {
+    var sampler = Sampler.init(9, "sampler");
+    var reference: ReferenceSampler = .{ .prng = Prng.init("sampler"), .logn = 9 };
+    for (0..200_000) |index| {
+        const mu = @as(f64, @floatFromInt(@as(i64, @intCast(index % 97)) - 48)) * 0.731;
+        const isigma = 0.55 + @as(f64, @floatFromInt(index % 13)) * 0.015;
+        try std.testing.expectEqual(reference.next(mu, isigma), sampler.next(mu, isigma));
+    }
+    try std.testing.expectEqual(reference.prng.nextU64(), sampler.prng.nextU64());
 }

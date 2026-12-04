@@ -100,9 +100,25 @@ pub fn mulSelfAdjointFft(logn: u32, a: []Fxr, b: []const Fxr) void {
     }
 }
 
+fn loadBits(values: []const Fxr) fxp.Words {
+    var words: fxp.Words = undefined;
+    inline for (0..fxp.division_lanes) |lane| words[lane] = values[lane].bits;
+    return words;
+}
+
+fn storeBits(values: []Fxr, words: fxp.Words) void {
+    inline for (0..fxp.division_lanes) |lane| values[lane] = .{ .bits = words[lane] };
+}
+
 pub fn divSelfAdjointFft(logn: u32, a: []Fxr, b: []const Fxr) void {
     const hn = halfDegree(logn);
-    for (0..hn) |i| {
+    var start: usize = 0;
+    while (start + fxp.division_lanes <= hn) : (start += fxp.division_lanes) {
+        const divisor = loadBits(b[start..]);
+        storeBits(a[start..], fxp.divideLanes(loadBits(a[start..]), divisor));
+        storeBits(a[start + hn ..], fxp.divideLanes(loadBits(a[start + hn ..]), divisor));
+    }
+    for (start..hn) |i| {
         a[i] = a[i].div(b[i]);
         a[i + hn] = a[i + hn].div(b[i]);
     }
@@ -112,7 +128,17 @@ pub fn inverseNormFft(logn: u32, d: []Fxr, a: []const Fxr, b: []const Fxr, e: u3
     const hn = halfDegree(logn);
     std.debug.assert(e < 31);
     const r = Fxr.fromInt(@as(i32, 1) << @intCast(e));
-    for (0..hn) |i| {
+    var start: usize = 0;
+    while (start + fxp.division_lanes <= hn) : (start += fxp.division_lanes) {
+        var norms: [fxp.division_lanes]Fxr = undefined;
+        for (&norms, start..) |*norm, i| {
+            const z1 = a[i].sqr().add(a[i + hn].sqr());
+            const z2 = b[i].sqr().add(b[i + hn].sqr());
+            norm.* = z1.add(z2);
+        }
+        storeBits(d[start..], fxp.divideLanes(@splat(r.bits), loadBits(&norms)));
+    }
+    for (start..hn) |i| {
         const z1 = a[i].sqr().add(a[i + hn].sqr());
         const z2 = b[i].sqr().add(b[i + hn].sqr());
         d[i] = r.div(z1.add(z2));
@@ -121,7 +147,21 @@ pub fn inverseNormFft(logn: u32, d: []Fxr, a: []const Fxr, b: []const Fxr, e: u3
 
 pub fn inverseMul2eFft(logn: u32, a: []Fxr, e: u32) void {
     const hn = halfDegree(logn);
-    for (0..hn) |i| {
+    var start: usize = 0;
+    while (start + fxp.division_lanes <= hn) : (start += fxp.division_lanes) {
+        var norms: [fxp.division_lanes]Fxr = undefined;
+        var real: [fxp.division_lanes]Fxr = undefined;
+        var imaginary: [fxp.division_lanes]Fxr = undefined;
+        for (&norms, &real, &imaginary, start..) |*norm, *re, *im, i| {
+            norm.* = a[i].sqr().add(a[i + hn].sqr());
+            re.* = a[i].mul2e(e);
+            im.* = a[i + hn].neg().mul2e(e);
+        }
+        const divisor = loadBits(&norms);
+        storeBits(a[start..], fxp.divideLanes(loadBits(&real), divisor));
+        storeBits(a[start + hn ..], fxp.divideLanes(loadBits(&imaginary), divisor));
+    }
+    for (start..hn) |i| {
         const re = a[i];
         const im = a[i + hn].neg();
         const z = a[i].sqr().add(a[i + hn].sqr());

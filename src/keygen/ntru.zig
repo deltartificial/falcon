@@ -140,9 +140,7 @@ fn deeperFToRns(level: Level, tmp: []u32) void {
         const prime = mp.primes[i];
         const rx = mp.rx31(@intCast(level.tlen), prime.p, prime.p0i, prime.r2);
         const kt = i * n + hn;
-        for (0..hn) |j| {
-            big_ft[kt + j] = zint.modSmallSigned(fd[j..], level.tlen, hn, prime.p, prime.p0i, prime.r2, rx);
-        }
+        zint.modSmallSignedRow(big_ft[kt..][0..hn], fd, level.tlen, hn, prime.p, prime.p0i, prime.r2, rx);
     }
 }
 
@@ -166,7 +164,7 @@ fn unreducedFModPrime(level: Level, i: usize, big_ft: []u32, fgt: []u32, work: [
         poly.inverseNtt(logn, gt[i * n ..][0..n], igm, p, p0i);
     } else {
         const rx = mp.rx31(@intCast(slen), p, p0i, prime.r2);
-        for (gx, 0..) |*x, j| x.* = zint.modSmallSigned(gt[j..], slen, n, p, p0i, prime.r2, rx);
+        zint.modSmallSignedRow(gx, gt, slen, n, p, p0i, prime.r2, rx);
         poly.ntt(logn, gx, gm, p, p0i);
     }
     const kt = i * n;
@@ -231,7 +229,7 @@ fn smallFToNtt(level: Level, slen_adjusted: usize, ft: []u32, t2: []u32) void {
         const rx = mp.rx31(@intCast(level.slen), prime.p, prime.p0i, prime.r2);
         poly.makeRoots(level.logn, prime.g, prime.p, prime.p0i, gm);
         const row = tn[i * n ..][0..n];
-        for (row, 0..) |*x, j| x.* = zint.modSmallSigned(ft[j..], level.slen, n, prime.p, prime.p0i, prime.r2, rx);
+        zint.modSmallSignedRow(row, ft, level.slen, n, prime.p, prime.p0i, prime.r2, rx);
         poly.ntt(level.logn, row, gm, prime.p, prime.p0i);
     }
     @memcpy(ft[0 .. slen_adjusted * n], tn[0 .. slen_adjusted * n]);
@@ -343,9 +341,54 @@ fn unreducedFDepth0(logn: u32, g: []const i8, t1: []u32, t2: []u32, t3: []u32, t
     }
 }
 
+const reversed_lanes = blk: {
+    var mask: [mp.lanes]i32 = undefined;
+    for (&mask, 0..) |*entry, lane| entry.* = mp.lanes - 1 - lane;
+    break :blk mask;
+};
+
+/// The mp.lanes words ending at index `last`, last first.
+inline fn loadReversed(words: []const u32, last: usize) mp.Lanes {
+    const forward: mp.Lanes = words[last + 1 - mp.lanes ..][0..mp.lanes].*;
+    return @shuffle(u32, forward, undefined, reversed_lanes);
+}
+
+inline fn storeReversed(words: []u32, last: usize, values: mp.Lanes) void {
+    words[last + 1 - mp.lanes ..][0..mp.lanes].* = @shuffle(u32, values, undefined, reversed_lanes);
+}
+
+/// babaiTerms for mp.lanes values of i from `start`, their mirrors j = n - 1 - i read reversed.
+fn babaiTermsLanes(n: usize, start: usize, t1: []const u32, t2: []u32, t3: []u32) void {
+    const m = first_modulus;
+    const modulus: mp.Lanes = @splat(m.p);
+    const inverse: mp.Lanes = @splat(m.p0i);
+    const r2: mp.Lanes = @splat(m.r2);
+    const last = n - 1 - start;
+    const tf0: mp.Lanes = t3[start..][0..mp.lanes].*;
+    const tf1 = loadReversed(t3, last);
+    const tg0: mp.Lanes = t2[start..][0..mp.lanes].*;
+    const tg1 = loadReversed(t2, last);
+    const tF0: mp.Lanes = t1[start..][0..mp.lanes].*;
+    const tF1 = loadReversed(t1, last);
+    const mf0 = mp.mmulLanes(tf0, r2, modulus, inverse);
+    const mf1 = mp.mmulLanes(tf1, r2, modulus, inverse);
+    const mg0 = mp.mmulLanes(tg0, r2, modulus, inverse);
+    const mg1 = mp.mmulLanes(tg1, r2, modulus, inverse);
+    const q_lanes: mp.Lanes = @splat(q);
+    const tG0 = mp.divLanes(mp.addLanes(q_lanes, mp.mmulLanes(mg0, tF0, modulus, inverse), modulus), tf0, modulus);
+    const tG1 = mp.divLanes(mp.addLanes(q_lanes, mp.mmulLanes(mg1, tF1, modulus, inverse), modulus), tf1, modulus);
+    const kd = mp.addLanes(mp.mmulLanes(mf0, tf1, modulus, inverse), mp.mmulLanes(mg0, tg1, modulus, inverse), modulus);
+    t2[start..][0..mp.lanes].* = mp.addLanes(mp.mmulLanes(mf1, tF0, modulus, inverse), mp.mmulLanes(mg1, tG0, modulus, inverse), modulus);
+    storeReversed(t2, last, mp.addLanes(mp.mmulLanes(mf0, tF1, modulus, inverse), mp.mmulLanes(mg0, tG1, modulus, inverse), modulus));
+    t3[start..][0..mp.lanes].* = kd;
+    storeReversed(t3, last, kd);
+}
+
 fn babaiTerms(n: usize, t1: []const u32, t2: []u32, t3: []u32) void {
     const m = first_modulus;
-    for (0..n >> 1) |i| {
+    var start: usize = 0;
+    while (start + mp.lanes <= n >> 1) : (start += mp.lanes) babaiTermsLanes(n, start, t1, t2, t3);
+    for (start..n >> 1) |i| {
         const j = n - 1 - i;
         const tf0 = t3[i];
         const tf1 = t3[j];
@@ -390,7 +433,20 @@ inline fn scaledFixed(word: u32) Fxr {
 
 fn reduceDepth0(n: usize, t1: []u32, t2: []u32, t3: []const u32, t4: []const u32) void {
     const m = first_modulus;
-    for (0..n) |i| {
+    const modulus: mp.Lanes = @splat(m.p);
+    const inverse: mp.Lanes = @splat(m.p0i);
+    const r2: mp.Lanes = @splat(m.r2);
+    var start: usize = 0;
+    while (start + mp.lanes <= n) : (start += mp.lanes) {
+        const f: mp.Lanes = t3[start..][0..mp.lanes].*;
+        const mf = mp.mmulLanes(f, r2, modulus, inverse);
+        const mg = mp.mmulLanes(t4[start..][0..mp.lanes].*, r2, modulus, inverse);
+        const tF = mp.subLanes(t1[start..][0..mp.lanes].*, mp.mmulLanes(mf, t2[start..][0..mp.lanes].*, modulus, inverse), modulus);
+        const numerator = mp.addLanes(@splat(q), mp.mmulLanes(mg, tF, modulus, inverse), modulus);
+        t1[start..][0..mp.lanes].* = tF;
+        t2[start..][0..mp.lanes].* = mp.divLanes(numerator, f, modulus);
+    }
+    for (start..n) |i| {
         const mf = m.toMontgomery(t3[i]);
         const mg = m.toMontgomery(t4[i]);
         const tF = m.sub(t1[i], m.mmul(mf, t2[i]));
@@ -468,7 +524,7 @@ fn makeFgStepRns(level: Level, fd: []u32, gd: []u32, fs: []u32, gs: []u32, igm: 
 }
 
 fn fieldNormPlain(level: Level, m: Modulus, rx: u32, source: []const u32, gm: []const u32, t2: []u32, out: []u32) void {
-    for (t2[0..level.n], 0..) |*x, j| x.* = zint.modSmallSigned(source[j..], level.slen, level.n, m.p, m.p0i, m.r2, rx);
+    zint.modSmallSignedRow(t2[0..level.n], source, level.slen, level.n, m.p, m.p0i, m.r2, rx);
     poly.ntt(level.logn, t2, gm, m.p, m.p0i);
     for (out[0..level.hn], 0..) |*x, j| x.* = fieldNormNtt(m, t2, j);
 }

@@ -23,9 +23,25 @@ fn fillRoots(logn: u32, root: u32, start: u32, p: u32, p0i: u32, out: []u32) voi
     std.debug.assert(out.len >= n);
     const shift: u4 = @intCast(reverse_bits - logn);
     var x = start;
-    for (0..n) |i| {
-        out[mp.reverse10[i << shift]] = x;
+    if (n < 2 * mp.lanes) {
+        for (0..n) |i| {
+            out[mp.reverse10[i << shift]] = x;
+            x = mp.mmul(x, root, p, p0i);
+        }
+        return;
+    }
+    // Powers in mp.lanes interleaved chains; Montgomery products are exact in [0, p).
+    var powers: mp.Lanes = undefined;
+    inline for (0..mp.lanes) |lane| {
+        powers[lane] = x;
         x = mp.mmul(x, root, p, p0i);
+    }
+    var step = root;
+    for (0..std.math.log2_int(usize, mp.lanes)) |_| step = mp.mmul(step, step, p, p0i);
+    var i: usize = 0;
+    while (i < n) : (i += mp.lanes) {
+        inline for (0..mp.lanes) |lane| out[mp.reverse10[(i + lane) << shift]] = powers[lane];
+        powers = mp.mmulLanes(powers, @splat(step), @splat(p), @splat(p0i));
     }
 }
 
@@ -42,6 +58,22 @@ pub fn makeBothRoots(logn: u32, prime: mp.SmallPrime, gm: []u32, igm: []u32) voi
     makeInverseRoots(logn, prime.ig, prime.p, prime.p0i, igm);
 }
 
+fn forwardButterfliesLanes(x1: *[mp.lanes]u32, x2: *[mp.lanes]u32, s: u32, p: u32, p0i: u32) void {
+    const modulus: mp.Lanes = @splat(p);
+    const y = mp.mmulLanes(x2.*, @splat(s), modulus, @splat(p0i));
+    const x: mp.Lanes = x1.*;
+    x1.* = mp.addLanes(x, y, modulus);
+    x2.* = mp.subLanes(x, y, modulus);
+}
+
+fn inverseButterfliesLanes(x1: *[mp.lanes]u32, x2: *[mp.lanes]u32, s: u32, p: u32, p0i: u32) void {
+    const modulus: mp.Lanes = @splat(p);
+    const x: mp.Lanes = x1.*;
+    const y: mp.Lanes = x2.*;
+    x1.* = mp.halfLanes(mp.addLanes(x, y, modulus), modulus);
+    x2.* = mp.mmulLanes(mp.subLanes(x, y, modulus), @splat(s), modulus, @splat(p0i));
+}
+
 pub fn ntt(logn: u32, a: []u32, gm: []const u32, p: u32, p0i: u32) void {
     if (logn == 0) return;
     const n = degree(logn);
@@ -53,6 +85,14 @@ pub fn ntt(logn: u32, a: []u32, gm: []const u32, p: u32, p0i: u32) void {
         var j0: usize = 0;
         for (0..m) |i| {
             const s = gm[i + m];
+            if (ht >= mp.lanes) {
+                var j: usize = j0;
+                while (j < j0 + ht) : (j += mp.lanes) {
+                    forwardButterfliesLanes(a[j..][0..mp.lanes], a[j + ht ..][0..mp.lanes], s, p, p0i);
+                }
+                j0 += t;
+                continue;
+            }
             for (a[j0..][0..ht], a[j0 + ht ..][0..ht]) |*x1, *x2| {
                 const y = mp.mmul(x2.*, s, p, p0i);
                 const x = x1.*;
@@ -76,6 +116,14 @@ pub fn inverseNtt(logn: u32, a: []u32, igm: []const u32, p: u32, p0i: u32) void 
         var j0: usize = 0;
         for (0..hm) |i| {
             const s = igm[i + hm];
+            if (t >= mp.lanes) {
+                var j: usize = j0;
+                while (j < j0 + t) : (j += mp.lanes) {
+                    inverseButterfliesLanes(a[j..][0..mp.lanes], a[j + t ..][0..mp.lanes], s, p, p0i);
+                }
+                j0 += dt;
+                continue;
+            }
             for (a[j0..][0..t], a[j0 + t ..][0..t]) |*x1, *x2| {
                 const x = x1.*;
                 const y = x2.*;
@@ -193,12 +241,8 @@ pub fn subScaled(logn: u32, big_f: []u32, big_len: usize, f: []const u32, flen_f
     const n = degree(logn);
     for (0..n) |i| {
         const kf: i32 = @bitCast(0 -% k[i]);
-        for (i..n) |j| {
-            zint.addScaledMulSmall(big_f[j..], big_len, f[j - i ..], flen, n, kf, split.quotient, split.remainder);
-        }
-        for (0..i) |j| {
-            zint.addScaledMulSmall(big_f[j..], big_len, f[j + n - i ..], flen, n, 0 -% kf, split.quotient, split.remainder);
-        }
+        zint.addScaledMulSmallRow(big_f[i..], big_len, f, flen, n, n - i, kf, split.quotient, split.remainder);
+        zint.addScaledMulSmallRow(big_f, big_len, f[n - i ..], flen, n, i, 0 -% kf, split.quotient, split.remainder);
     }
 }
 
