@@ -1,0 +1,10 @@
+name = "falcon-formal"
+defaultTargets = ["Falcon", "check"]
+
+[[lean_lib]]
+name = "Falcon"
+
+[[lean_exe]]
+name = "check"
+root = "Check"
+

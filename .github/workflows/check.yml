@@ -14,12 +14,15 @@ concurrency:
 
 env:
   ZIG_VERSION: 0.15.2
+  ELAN_VERSION: 4.5.0
+  ELAN_SHA256: 797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4
 
 jobs:
   # scripts/check, the same gate as a local run: tests in Debug, ReleaseSafe and ReleaseFast,
   # cross-builds, zig build test-ffi (C and batch tests against the static and the shared
   # library, threads included), exports, zig fmt, versions, the DST sweep, the Rust, Go, Python
-  # and Node (wasm) bindings (each required under CI) and the vectors regenerated from fn-dsa.
+  # and Node (wasm) bindings (each required under CI), the vectors regenerated from fn-dsa and,
+  # on Linux, the Lean model of verification in formal/ run on the vectors.
   # Rosetta (x86_64-macos) runs only where installed; on ubuntu-latest native is x86_64-linux.
   unix:
     name: scripts/check (${{ matrix.os }})
@@ -71,9 +74,33 @@ jobs:
           key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.rustc }}-${{ hashFiles('bindings/rust/Cargo.lock', 'tools/ref/Cargo.lock') }}
           restore-keys: |
             cargo-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.rustc }}-
+      # Lean 4 for formal/ (Linux only; the toolchain comes from formal/lean-toolchain).
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: runner.os == 'Linux'
+        with:
+          path: |
+            ~/.elan
+            formal/.lake
+          key: lean-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('formal/lean-toolchain') }}-${{ hashFiles('formal/**/*.lean', 'formal/lakefile.toml') }}
+          restore-keys: |
+            lean-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('formal/lean-toolchain') }}-
+      - name: Lean (elan ${{ env.ELAN_VERSION }})
+        if: runner.os == 'Linux'
+        run: |
+          if [ ! -x "$HOME/.elan/bin/elan" ]; then
+            archive=elan-x86_64-unknown-linux-gnu.tar.gz
+            curl -sSfL -o "$RUNNER_TEMP/$archive" \
+              "https://github.com/leanprover/elan/releases/download/v$ELAN_VERSION/$archive"
+            echo "$ELAN_SHA256  $RUNNER_TEMP/$archive" | sha256sum -c -
+            tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP"
+            "$RUNNER_TEMP/elan-init" -y --default-toolchain none --no-modify-path
+          fi
+          echo "$HOME/.elan/bin" >>"$GITHUB_PATH"
+          cd formal && "$HOME/.elan/bin/lake" --version
       - name: scripts/check
         env:
           FALCON_CARGO_OFFLINE: "0"
+          FALCON_FORMAL: ${{ runner.os == 'Linux' && '1' || '0' }}
         run: |
           zig version
           go version
