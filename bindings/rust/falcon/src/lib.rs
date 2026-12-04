@@ -672,3 +672,107 @@ impl<D: Degree> PartialEq for VerifyingKey<D> {
 }
 
 impl<D: Degree> Eq for VerifyingKey<D> {}
+
+/// One signature of a batch for [`verify_batch`]: its own key, signature, context, hash id and
+/// message. Borrows everything it points to.
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub struct BatchItem<'a> {
+    raw: sys::falcon_batch_item,
+    borrowed: PhantomData<&'a [u8]>,
+}
+
+// SAFETY: a batch item only holds shared borrows of bytes and of decoded keys, which are
+// `Send` and `Sync`; the library only reads through them.
+unsafe impl Send for BatchItem<'_> {}
+unsafe impl Sync for BatchItem<'_> {}
+
+impl<'a> BatchItem<'a> {
+    /// An item with an encoded verifying key of either degree.
+    pub fn new(
+        verifying_key: &'a [u8],
+        signature: &'a [u8],
+        context: &'a [u8],
+        hash_id: HashId,
+        message: &'a [u8],
+    ) -> Self {
+        Self::with_raw_key(
+            verifying_key,
+            core::ptr::null(),
+            signature,
+            context,
+            hash_id,
+            message,
+        )
+    }
+
+    /// An item with a decoded verifying key.
+    pub fn with_key<D: Degree>(
+        verifying_key: &'a VerifyingKey<D>,
+        signature: &'a [u8],
+        context: &'a [u8],
+        hash_id: HashId,
+        message: &'a [u8],
+    ) -> Self {
+        let decoded = verifying_key.storage.0.as_ptr().cast();
+        Self::with_raw_key(&[], decoded, signature, context, hash_id, message)
+    }
+
+    fn with_raw_key(
+        verifying_key: &'a [u8],
+        decoded: *const c_void,
+        signature: &'a [u8],
+        context: &'a [u8],
+        hash_id: HashId,
+        message: &'a [u8],
+    ) -> Self {
+        Self {
+            raw: sys::falcon_batch_item {
+                verifying_key: verifying_key.as_ptr(),
+                verifying_key_len: verifying_key.len(),
+                decoded_verifying_key: decoded,
+                signature: signature.as_ptr(),
+                signature_len: signature.len(),
+                context: context.as_ptr(),
+                context_len: context.len(),
+                message: message.as_ptr(),
+                message_len: message.len(),
+                hash_id: hash_id.id(),
+            },
+            borrowed: PhantomData,
+        }
+    }
+}
+
+impl fmt::Debug for BatchItem<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("BatchItem")
+            .field("decoded", &!self.raw.decoded_verifying_key.is_null())
+            .field("hash_id", &self.raw.hash_id)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Verifies every item on up to `workers` threads (0: one per CPU, at most 64), the calling
+/// thread included, and returns once all are done. `results[i]` is whether item `i` verifies,
+/// exactly as one-by-one verification would say; a bad item is `false`, never an error.
+/// [`Error::BufferLength`] when `results` is not as long as `items`.
+pub fn verify_batch(
+    items: &[BatchItem<'_>],
+    results: &mut [bool],
+    workers: u32,
+) -> Result<(), Error> {
+    if items.len() != results.len() {
+        return Err(Error::BufferLength);
+    }
+    // SAFETY: `BatchItem` is a transparent `falcon_batch_item` whose pointers borrow live data;
+    // `bool` has the layout of `u8`, and the library writes only 0 or 1.
+    check(unsafe {
+        sys::falcon_verify_batch(
+            items.as_ptr().cast(),
+            items.len(),
+            results.as_mut_ptr().cast(),
+            workers as core::ffi::c_uint,
+        )
+    })
+}

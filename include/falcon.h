@@ -99,6 +99,28 @@ int falcon_verify_decoded(const void *storage, const uint8_t *signature, size_t 
                           const uint8_t *context, size_t context_len, uint32_t hash_id,
                           const uint8_t *message, size_t message_len);
 
+/* One signature of a batch. The key is decoded_verifying_key when not NULL (storage filled by
+ * falcon_verifying_key_decode), else the encoded verifying_key. Pointers follow the rules of
+ * falcon_verify; the item and everything it points to must stay valid until the call returns. */
+typedef struct falcon_batch_item {
+    const uint8_t *verifying_key;
+    size_t verifying_key_len;
+    const void *decoded_verifying_key;
+    const uint8_t *signature;
+    size_t signature_len;
+    const uint8_t *context;
+    size_t context_len;
+    const uint8_t *message;
+    size_t message_len;
+    uint32_t hash_id;
+} falcon_batch_item;
+
+/* Verify count items on up to `workers` threads (0: one per CPU, capped at 64), the calling
+ * thread included, and block until done. results[i] is 1 when falcon_verify (or
+ * falcon_verify_decoded) of item i would return FALCON_OK, else 0. FALCON_ERROR_INVALID_ARGUMENT
+ * only for a NULL items or results with count > 0. */
+int falcon_verify_batch(const falcon_batch_item *items, size_t count, uint8_t *results, unsigned workers);
+
 #ifdef __cplusplus
 }
 #endif

@@ -36,6 +36,7 @@ pub const Stats = struct {
     walk_crossings: u64 = 0,
     faults: [site_count][outcome_count]u64 = @splat(@splat(0)),
     reference_checks: u64 = 0,
+    batch_items: u64 = 0,
 };
 
 pub const PropertyError = error{PropertyFailed};
@@ -63,6 +64,7 @@ pub fn print(stats: *const Stats, out: *std.Io.Writer) !void {
         stats.decoder_inputs, stats.decoder_acceptances, stats.round_trips,
     });
     try out.print("norm walk steps {d}, bound crossings {d}\n", .{ stats.walk_steps, stats.walk_crossings });
+    try out.print("batch items {d} (each equal to verifying it alone, for every worker count)\n", .{stats.batch_items});
     var any_fault = false;
     for (stats.faults) |row| {
         for (row) |count| any_fault = any_fault or count != 0;

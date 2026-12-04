@@ -6,7 +6,7 @@
 
 #![no_std]
 
-use core::ffi::{c_int, c_void};
+use core::ffi::{c_int, c_uint, c_void};
 
 pub const FALCON_LOGN_512: u32 = 9;
 pub const FALCON_LOGN_1024: u32 = 10;
@@ -51,6 +51,24 @@ pub const FALCON_ERROR_CONTEXT_TOO_LONG: c_int = -8;
 pub const FALCON_ERROR_INVALID_MESSAGE: c_int = -9;
 pub const FALCON_ERROR_SIGNING_FAILED: c_int = -10;
 pub const FALCON_ERROR_FAULT_DETECTED: c_int = -11;
+
+/// One signature of a batch for [`falcon_verify_batch`]. The key is `decoded_verifying_key` when
+/// not null, else the encoded `verifying_key`.
+#[allow(non_camel_case_types)]
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct falcon_batch_item {
+    pub verifying_key: *const u8,
+    pub verifying_key_len: usize,
+    pub decoded_verifying_key: *const c_void,
+    pub signature: *const u8,
+    pub signature_len: usize,
+    pub context: *const u8,
+    pub context_len: usize,
+    pub message: *const u8,
+    pub message_len: usize,
+    pub hash_id: u32,
+}
 
 extern "C" {
     pub fn falcon_signing_key_size(logn: u32) -> usize;
@@ -120,5 +138,12 @@ extern "C" {
         hash_id: u32,
         message: *const u8,
         message_len: usize,
+    ) -> c_int;
+
+    pub fn falcon_verify_batch(
+        items: *const falcon_batch_item,
+        count: usize,
+        results: *mut u8,
+        workers: c_uint,
     ) -> c_int;
 }

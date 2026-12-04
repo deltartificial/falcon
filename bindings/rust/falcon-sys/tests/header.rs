@@ -127,6 +127,7 @@ fn functions_match_the_header() {
         falcon_verify,
         falcon_verifying_key_decode,
         falcon_verify_decoded,
+        falcon_verify_batch,
     ];
     let mut ours: Vec<&str> = functions.iter().map(|&(name, _)| name).collect();
     ours.sort_unstable();
@@ -164,4 +165,32 @@ fn size_getters_match_the_constants() {
             assert_eq!(falcon_signature_size(logn), 0);
         }
     }
+}
+
+#[test]
+fn batch_item_layout_matches_the_header() {
+    let word = std::mem::size_of::<usize>();
+    assert_eq!(std::mem::offset_of!(falcon_batch_item, hash_id), 9 * word);
+    assert_eq!(std::mem::size_of::<falcon_batch_item>(), 10 * word);
+    let header = header();
+    let start = header.find("typedef struct falcon_batch_item {").unwrap();
+    let end = start + header[start..].find('}').unwrap();
+    let fields: Vec<&str> = header[start..end]
+        .lines()
+        .skip(1)
+        .filter_map(|line| line.trim().strip_suffix(';')?.rsplit([' ', '*']).next())
+        .collect();
+    let expected = [
+        "verifying_key",
+        "verifying_key_len",
+        "decoded_verifying_key",
+        "signature",
+        "signature_len",
+        "context",
+        "context_len",
+        "message",
+        "message_len",
+        "hash_id",
+    ];
+    assert_eq!(fields, expected);
 }

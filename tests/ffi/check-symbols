@@ -7,7 +7,7 @@ prefix=$(mktemp -d)
 trap 'rm -rf "$prefix"' EXIT
 exported() {
     nm -g --defined-only "$1" | awk 'NF == 3 { print $3 }' | sed 's/^_//' |
-        grep -v -x -e '_mh_dylib_header' -e '__dso_handle' | LC_ALL=C sort -u
+        grep -v -x -e '_mh_dylib_header' -e '_mh_execute_header' -e '__dso_handle' | LC_ALL=C sort -u
 }
 status=0
 for target in native x86_64-linux aarch64-linux; do

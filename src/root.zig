@@ -10,12 +10,14 @@ pub const sign = @import("sign.zig");
 pub const verify = @import("verify.zig");
 /// Fault injection, present only when built with `fault_options.enabled` (tests and `dst/`).
 pub const fault = if (@import("fault_options").enabled) @import("fault.zig") else struct {};
+pub const batch = @import("batch.zig");
 
 pub const HashIdentifier = hash.HashIdentifier;
 pub const KeygenScratch = keygen.Scratch;
 pub const SigningKey = sign.SigningKey;
 pub const VerifyingKey = verify.VerifyingKey;
 pub const generate = keygen.generate;
+pub const verifyBatch = batch.verifyBatch;
 
 pub const logn_512 = params.logn_512;
 pub const logn_1024 = params.logn_1024;
