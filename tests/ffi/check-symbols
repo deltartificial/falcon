@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# The static and shared libraries export exactly the symbols of tests/ffi/symbols.txt.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+ZIG="${ZIG:-zig}"
+prefix=$(mktemp -d)
+trap 'rm -rf "$prefix"' EXIT
+exported() {
+    nm -g --defined-only "$1" | awk 'NF == 3 { print $3 }' | sed 's/^_//' |
+        grep -v -x -e '_mh_dylib_header' -e '__dso_handle' | LC_ALL=C sort -u
+}
+status=0
+for target in native x86_64-linux aarch64-linux; do
+    "$ZIG" build -Doptimize=ReleaseFast -Dtarget="$target" -p "$prefix/$target"
+    for library in "$prefix/$target"/lib/libfalcon.*; do
+        if ! diff -u tests/ffi/symbols.txt <(exported "$library"); then
+            printf '%s: unexpected exports\n' "${library#"$prefix"/}"
+            status=1
+        fi
+    done
+done
+exit "$status"

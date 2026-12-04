@@ -17,6 +17,14 @@ Every signature is verified against the public key before it is returned; a sign
 not verify, the mark of a fault during signing, is zeroed and reported as `error.FaultDetected`
 ([docs/HARDENING.md](docs/HARDENING.md)).
 
+## C
+
+`zig build` also gives a static and a shared library with a C header (`zig-out/lib`,
+`zig-out/include/falcon.h`): the same calls for both degrees, caller-owned buffers and storage,
+status codes instead of errors, every pointer and length checked. Signing still verifies before
+release; a signing key in decoded form must not be shared between threads, a verifying key can be.
+[docs/ABI.md](docs/ABI.md) has the details.
+
 ## Speed
 
 Apple M4 Pro, `ReleaseFast`, one core:
@@ -31,6 +39,7 @@ Apple M4 Pro, `ReleaseFast`, one core:
 ```sh
 zig build test                           # unit tests and known answers
 zig build bench -Doptimize=ReleaseFast   # the table above
+zig build test-ffi                       # C tests, static and shared library
 scripts/check                            # every mode, x86_64 under Rosetta, cross-builds, fmt, vectors
 tools/ref/generate                       # rewrite vectors/ from the reference (needs cargo)
 zig build vectors -- FILE...             # check random-seed vectors (see vectors/README.md)
