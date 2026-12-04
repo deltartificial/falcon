@@ -5,5 +5,5 @@ Keys and signatures are byte-identical to the reference vectors; every signature
 
 | Apple M4 Pro, ReleaseFast | Key pair | Sign   | Verify |
 | ------------------------- | -------- | ------ | ------ |
-| Falcon-512                | 2.2 ms   | 107 µs | 6.4 µs |
-| Falcon-1024               | 11.1 ms  | 216 µs | 13 µs  |
+| Falcon-512                | 1.6 ms   | 102 µs | 6.2 µs |
+| Falcon-1024               | 8.1 ms   | 203 µs | 12 µs  |

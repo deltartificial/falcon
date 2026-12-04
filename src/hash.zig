@@ -69,21 +69,14 @@ pub fn hashToPoint(nonce: []const u8, mu: *const [params.mu_size]u8, c: []u16) v
     shake.update(nonce);
     shake.update(mu);
     var buffer: [136]u8 = undefined;
-    var available: usize = 0;
-    var position: usize = 0;
     var filled: usize = 0;
     while (filled < c.len) {
-        if (position == available) {
-            shake.squeeze(&buffer);
-            available = buffer.len;
-            position = 0;
-        }
-        var w = std.mem.readInt(u16, buffer[position..][0..2], .little);
-        position += 2;
-        if (w < hash_rejection_limit) {
-            while (w >= params.q) w -= params.q;
-            c[filled] = w;
-            filled += 1;
+        shake.squeeze(&buffer);
+        var position: usize = 0;
+        while (position < buffer.len and filled < c.len) : (position += 2) {
+            const w = std.mem.readInt(u16, buffer[position..][0..2], .little);
+            c[filled] = @intCast(w % params.q);
+            filled += @intFromBool(w < hash_rejection_limit);
         }
     }
     std.debug.assert(filled == c.len);

@@ -54,6 +54,37 @@ pub inline fn mmul(a: u32, b: u32, p: u32, p0i: u32) u32 {
     return d +% (p & topBitMask(d));
 }
 
+/// Lanes for the vector forms below; each computes, lane by lane, what the scalar form does.
+pub const lanes = 8;
+pub const Lanes = @Vector(lanes, u32);
+const Wide = @Vector(lanes, u64);
+
+pub inline fn topBitMaskLanes(x: Lanes) Lanes {
+    return @bitCast(@as(@Vector(lanes, i32), @bitCast(x)) >> @splat(31));
+}
+
+pub inline fn addLanes(a: Lanes, b: Lanes, p: Lanes) Lanes {
+    const d = a +% b -% p;
+    return d +% (p & topBitMaskLanes(d));
+}
+
+pub inline fn subLanes(a: Lanes, b: Lanes, p: Lanes) Lanes {
+    const d = a -% b;
+    return d +% (p & topBitMaskLanes(d));
+}
+
+pub inline fn halfLanes(a: Lanes, p: Lanes) Lanes {
+    const one: Lanes = @splat(1);
+    return (a +% (p & (@as(Lanes, @splat(0)) -% (a & one)))) >> @splat(1);
+}
+
+pub inline fn mmulLanes(a: Lanes, b: Lanes, p: Lanes, p0i: Lanes) Lanes {
+    const z = @as(Wide, a) * @as(Wide, b);
+    const w = @as(Lanes, @truncate(z)) *% p0i;
+    const d = @as(Lanes, @truncate((z + @as(Wide, w) * @as(Wide, p)) >> @splat(32))) -% p;
+    return d +% (p & topBitMaskLanes(d));
+}
+
 pub fn rx31(exponent: u32, p: u32, p0i: u32, r2: u32) u32 {
     std.debug.assert(exponent > 0);
     var x = half(r2, p);
@@ -90,6 +121,32 @@ pub fn div(x: u32, y: u32, p: u32) u32 {
     return v & topBitMask(b -% 2);
 }
 
+/// `div` on each lane.
+pub fn divLanes(x: Lanes, y: Lanes, p: Lanes) Lanes {
+    const iterations = 60;
+    const zero: Lanes = @splat(0);
+    const one: Lanes = @splat(1);
+    var a = y;
+    var b = p;
+    var u = x;
+    var v: Lanes = zero;
+    for (0..iterations) |_| {
+        const a_odd = zero -% (a & one);
+        const swap = topBitMaskLanes(a -% b) & a_odd;
+        const t1 = swap & (a ^ b);
+        a ^= t1;
+        b ^= t1;
+        const t2 = swap & (u ^ v);
+        u ^= t2;
+        v ^= t2;
+        a -%= a_odd & b;
+        u = subLanes(u, a_odd & v, p);
+        a >>= @splat(1);
+        u = halfLanes(u, p);
+    }
+    return v & topBitMaskLanes(b -% @as(Lanes, @splat(2)));
+}
+
 test "montgomery multiplication and division" {
     const prime = p0;
     const x: u32 = 123456789;
@@ -97,4 +154,12 @@ test "montgomery multiplication and division" {
     const product = mmul(mmul(x, y, prime.p, prime.p0i), prime.r2, prime.p, prime.p0i);
     try std.testing.expectEqual(@as(u32, @intCast((@as(u64, x) * y) % prime.p)), product);
     try std.testing.expectEqual(x, div(product, y, prime.p));
+    var numerators: Lanes = undefined;
+    var denominators: Lanes = undefined;
+    for (0..lanes) |lane| {
+        numerators[lane] = @intCast((@as(u64, x) * (lane + 3)) % prime.p);
+        denominators[lane] = @intCast((@as(u64, y) * (lane + 1)) % prime.p);
+    }
+    const quotients = divLanes(numerators, denominators, @splat(prime.p));
+    for (0..lanes) |lane| try std.testing.expectEqual(div(numerators[lane], denominators[lane], prime.p), quotients[lane]);
 }

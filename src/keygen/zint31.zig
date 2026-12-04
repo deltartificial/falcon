@@ -15,14 +15,44 @@ pub fn mulSmall(m: []u32, x: u32) u32 {
     return carry;
 }
 
+/// The integer of `len` 31-bit words at stride `stride`, modulo p: the sum of word j times
+/// 2^(31 j). Long integers are summed in `mp.lanes` interleaved Horner chains; every step is
+/// exact modulo p with results in [0, p), so the order does not change the value.
 pub fn modSmallUnsigned(d: []const u32, len: usize, stride: usize, p: u32, p0i: u32, r2: u32) u32 {
-    var x: u32 = 0;
     const z = mp.half(r2, p);
-    var j = len * stride;
-    while (j > 0) {
-        j -= stride;
+    if (len < 2 * mp.lanes) return hornerWords(0, d, 0, len, stride, z, p, p0i);
+    const blocks = len / mp.lanes;
+    const modulus: mp.Lanes = @splat(p);
+    const inverse: mp.Lanes = @splat(p0i);
+    var z_block = z;
+    for (0..std.math.log2_int(usize, mp.lanes)) |_| z_block = mp.mmul(z_block, z_block, p, p0i);
+    var sums: mp.Lanes = @splat(0);
+    sums[0] = hornerWords(0, d, blocks * mp.lanes, len, stride, z, p, p0i);
+    var block = blocks;
+    while (block > 0) {
+        block -= 1;
+        var words: mp.Lanes = undefined;
+        inline for (0..mp.lanes) |lane| words[lane] = d[(block * mp.lanes + lane) * stride];
+        sums = mp.mmulLanes(sums, @splat(z_block), modulus, inverse);
+        sums = mp.addLanes(sums, mp.subLanes(words, modulus, modulus), modulus);
+    }
+    var x: u32 = sums[mp.lanes - 1];
+    var lane: usize = mp.lanes - 1;
+    while (lane > 0) {
+        lane -= 1;
+        x = mp.add(mp.mmul(x, z, p, p0i), sums[lane], p);
+    }
+    return x;
+}
+
+/// Horner from word `end - 1` down to word `start`, continuing from x.
+fn hornerWords(initial: u32, d: []const u32, start: usize, end: usize, stride: usize, z: u32, p: u32, p0i: u32) u32 {
+    var x = initial;
+    var j = end;
+    while (j > start) {
+        j -= 1;
         x = mp.mmul(x, z, p, p0i);
-        x = mp.add(x, mp.setUnsigned(d[j], p), p);
+        x = mp.add(x, mp.setUnsigned(d[j * stride], p), p);
     }
     return x;
 }
@@ -31,6 +61,36 @@ pub fn modSmallSigned(d: []const u32, len: usize, stride: usize, p: u32, p0i: u3
     if (len == 0) return 0;
     const r = modSmallUnsigned(d, len, stride, p, p0i, r2);
     return mp.sub(r, rx & (0 -% (d[stride * (len - 1)] >> 30)), p);
+}
+
+/// modSmallUnsigned for `mp.lanes` consecutive integers, the first word of each at d[0..lanes].
+fn modSmallUnsignedLanes(d: []const u32, len: usize, stride: usize, p: u32, p0i: u32, r2: u32) mp.Lanes {
+    const modulus: mp.Lanes = @splat(p);
+    const inverse: mp.Lanes = @splat(p0i);
+    const z: mp.Lanes = @splat(mp.half(r2, p));
+    var x: mp.Lanes = @splat(0);
+    var j = len * stride;
+    while (j > 0) {
+        j -= stride;
+        x = mp.mmulLanes(x, z, modulus, inverse);
+        const word: mp.Lanes = d[j..][0..mp.lanes].*;
+        x = mp.addLanes(x, mp.subLanes(word, modulus, modulus), modulus);
+    }
+    return x;
+}
+
+/// out[j] = modSmallSigned(d[j..], len, stride, ...) for every j of out.
+pub fn modSmallSignedRow(out: []u32, d: []const u32, len: usize, stride: usize, p: u32, p0i: u32, r2: u32, rx: u32) void {
+    var j: usize = 0;
+    if (len > 0) {
+        while (j + mp.lanes <= out.len) : (j += mp.lanes) {
+            const r = modSmallUnsignedLanes(d[j..], len, stride, p, p0i, r2);
+            const top: mp.Lanes = d[j + stride * (len - 1) ..][0..mp.lanes].*;
+            const negative = @as(mp.Lanes, @splat(0)) -% (top >> @splat(30));
+            out[j..][0..mp.lanes].* = mp.subLanes(r, @as(mp.Lanes, @splat(rx)) & negative, @splat(p));
+        }
+    }
+    while (j < out.len) : (j += 1) out[j] = modSmallSigned(d[j..], len, stride, p, p0i, r2, rx);
 }
 
 fn addMulSmall(d: []u32, stride: usize, a: []const u32, s: u32) void {
@@ -71,6 +131,23 @@ fn normZero(x: []u32, stride: usize, m: []const u32) void {
     }
 }
 
+/// One CRT step of rebuildCrt for `mp.lanes` consecutive integers, words at stride n.
+fn rebuildLanes(xq: []u32, i: usize, n: usize, prime: mp.SmallPrime, products: []const u32) void {
+    const modulus: mp.Lanes = @splat(prime.p);
+    const xp: mp.Lanes = xq[i * n ..][0..mp.lanes].*;
+    const xr = modSmallUnsignedLanes(xq, i, n, prime.p, prime.p0i, prime.r2);
+    const xt = mp.mmulLanes(@splat(prime.s), mp.subLanes(xp, xr, modulus), modulus, @splat(prime.p0i));
+    const Wide = @Vector(mp.lanes, u64);
+    var carry: Wide = @splat(0);
+    for (products, 0..) |word, j| {
+        const current: mp.Lanes = xq[j * n ..][0..mp.lanes].*;
+        const z = @as(Wide, xt) * @as(Wide, @splat(word)) + @as(Wide, current) + carry;
+        xq[j * n ..][0..mp.lanes].* = @as(mp.Lanes, @truncate(z)) & @as(mp.Lanes, @splat(word_mask));
+        carry = z >> @splat(word_bits);
+    }
+    xq[i * n ..][0..mp.lanes].* = @as(mp.Lanes, @truncate(carry));
+}
+
 pub fn rebuildCrt(xx: []u32, xlen: usize, n: usize, num_sets: usize, normalize_signed: bool, tmp: []u32) void {
     std.debug.assert(xx.len >= num_sets * n * xlen);
     std.debug.assert(tmp.len >= xlen);
@@ -79,7 +156,9 @@ pub fn rebuildCrt(xx: []u32, xlen: usize, n: usize, num_sets: usize, normalize_s
         const prime = mp.primes[i];
         for (0..num_sets) |set_index| {
             const set_base = set_index * n * xlen;
-            for (0..n) |k| {
+            var k: usize = 0;
+            while (k + mp.lanes <= n) : (k += mp.lanes) rebuildLanes(xx[set_base + k ..], i, n, prime, tmp[0..i]);
+            while (k < n) : (k += 1) {
                 const xq = xx[set_base + k ..];
                 const xp = xq[i * n];
                 const xr = modSmallUnsigned(xq, i, n, prime.p, prime.p0i, prime.r2);
@@ -313,6 +392,41 @@ pub fn addScaledMulSmall(x: []u32, xlen: usize, y: []const u32, ylen: usize, str
         const z = @as(i64, wys) * @as(i64, k) + @as(i64, x[i]) + @as(i64, carry);
         x[i] = @as(u32, @truncate(@as(u64, @bitCast(z)))) & word_mask;
         carry = @truncate(z >> word_bits);
+        i += stride;
+    }
+}
+
+/// addScaledMulSmall on `count` consecutive integers x[c..], y[c..] for c < count, which share k.
+pub fn addScaledMulSmallRow(x: []u32, xlen: usize, y: []const u32, ylen: usize, stride: usize, count: usize, k: i32, sch: u32, scl: u32) void {
+    var c: usize = 0;
+    while (c + 4 <= count) : (c += 4) addScaledMulSmallLanes(4, x[c..], xlen, y[c..], ylen, stride, k, sch, scl);
+    while (c + 2 <= count) : (c += 2) addScaledMulSmallLanes(2, x[c..], xlen, y[c..], ylen, stride, k, sch, scl);
+    while (c < count) : (c += 1) addScaledMulSmall(x[c..], xlen, y[c..], ylen, stride, k, sch, scl);
+}
+
+fn addScaledMulSmallLanes(comptime count: usize, x: []u32, xlen: usize, y: []const u32, ylen: usize, stride: usize, k: i32, sch: u32, scl: u32) void {
+    if (ylen == 0 or sch >= xlen) return;
+    std.debug.assert(scl < word_bits);
+    const Words = @Vector(count, u32);
+    const Signed = @Vector(count, i64);
+    const shift: @Vector(count, u5) = @splat(@intCast(scl));
+    const back_shift: @Vector(count, u5) = @splat(@intCast(word_bits - scl));
+    const mask: Words = @splat(word_mask);
+    const top: Words = y[(ylen - 1) * stride ..][0..count].*;
+    const ysign = (@as(Words, @splat(0)) -% (top >> @splat(30))) >> @splat(1);
+    const factor: Signed = @splat(k);
+    var tw: Words = @splat(0);
+    var carry: @Vector(count, i32) = @splat(0);
+    const offset = sch * stride;
+    var i = offset;
+    for (sch..xlen) |u| {
+        const wy: Words = if (u < sch + ylen) y[i - offset ..][0..count].* else ysign;
+        const wys = ((wy << shift) & mask) | tw;
+        tw = wy >> back_shift;
+        const current: Words = x[i..][0..count].*;
+        const z = @as(Signed, wys) * factor + @as(Signed, current) + @as(Signed, carry);
+        x[i..][0..count].* = @as(Words, @truncate(@as(@Vector(count, u64), @bitCast(z)))) & mask;
+        carry = @truncate(z >> @splat(word_bits));
         i += stride;
     }
 }
