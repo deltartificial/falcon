@@ -1,0 +1,41 @@
+# Rust bindings
+
+- `falcon-sys`: raw declarations of `include/falcon.h` (hand-written; a test checks every constant
+  and function against the header). Its build script builds `libfalcon.a` with Zig and links it
+  statically.
+- `falcon`: safe API. `no_std`; the default `std` feature adds `std::error::Error` and, through
+  `alloc`, `SigningKey::decode`, which boxes the 120 KiB decoded signing key. Without `alloc`, use
+  `SigningKey::decode_into` with storage of your own. Nothing else allocates. The `rand_core`
+  feature adds `KeyPair::generate_with_rng` and `SigningKey::sign_with_rng` (`rand_core` 0.6).
+
+```rust
+use falcon::{Falcon512, HashId, KeyPair, SigningKey, VerifyingKey};
+
+let pair = KeyPair::<Falcon512>::generate(&seed); // seed: [u8; 32] from a CSPRNG
+let mut signing_key = SigningKey::<Falcon512>::decode(pair.signing_key.as_bytes())?;
+let signature = signing_key.sign(&randomness, b"context", HashId::Raw, b"message")?; // [u8; 40], fresh each time
+let verifying_key = VerifyingKey::<Falcon512>::decode(pair.verifying_key.as_bytes())?;
+verifying_key.verify(signature.as_bytes(), b"context", HashId::Raw, b"message")?;
+```
+
+Keys and signatures are byte-identical to the `fn-dsa` crate given the same seed and randomness;
+`tests/interop.rs` checks it both ways, and `tests/vectors.rs` checks the files of `vectors/`.
+
+## Build
+
+`falcon-sys/build.rs` runs `zig build -Doptimize=ReleaseFast -Dtarget=<target>` at the repository
+root, installing into `OUT_DIR`. Targets: `{aarch64,x86_64}-apple-darwin` and
+`{aarch64,x86_64}-unknown-linux-{gnu,musl}`; the target's baseline CPU, or the host CPU under
+`RUSTFLAGS="-C target-cpu=native"`.
+
+| Variable | Effect |
+| --- | --- |
+| `FALCON_ZIG` | zig binary (default `zig`, version in `build.zig.zon`) |
+| `FALCON_ZIG_TARGET` | Zig `-Dtarget`, for a cargo target without a mapping |
+| `FALCON_LIB_DIR` | link the prebuilt `libfalcon.a` of this directory, without Zig |
+
+```sh
+cd bindings/rust
+cargo test --all-features
+cargo run --release --example bench   # this crate against fn-dsa
+```

@@ -37,9 +37,16 @@ for optimize in Debug ReleaseFast; do
 done
 step "ffi exports, native and linux" tests/ffi/check-symbols
 step "fmt" "$ZIG" fmt --check build.zig src bench tools
+check_rust() {
+    local manifest=bindings/rust/Cargo.toml
+    RUSTC_WRAPPER= FALCON_ZIG="$ZIG" cargo test --offline --locked --all-features --manifest-path "$manifest" &&
+        RUSTC_WRAPPER= FALCON_ZIG="$ZIG" cargo build --offline --locked --no-default-features --manifest-path "$manifest" -p falcon
+}
 if command -v cargo >/dev/null 2>&1; then
     step "vectors regenerated from fn-dsa match" check_vectors
+    step "rust bindings" check_rust
 else
     printf 'skip  %-44s cargo not found\n' "vectors regenerated from fn-dsa match"
+    printf 'skip  %-44s cargo not found\n' "rust bindings"
 fi
 exit "$status"

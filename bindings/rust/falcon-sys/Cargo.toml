@@ -1,0 +1,9 @@
+[package]
+name = "falcon-sys"
+description = "Raw bindings to the C ABI of the Zig FN-DSA (Falcon) library"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+links = "falcon"
+build = "build.rs"
