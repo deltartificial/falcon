@@ -1,8 +1,10 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const params = @import("params.zig");
 const codec = @import("codec.zig");
 const mq = @import("mq.zig");
 const hash = @import("hash.zig");
+const VerifyingKey = @import("verify.zig").VerifyingKey;
 const flr = @import("sign/flr.zig");
 const fft = @import("sign/fft.zig");
 const Sampler = @import("sign/sampler.zig").Sampler;
@@ -28,7 +30,11 @@ pub const Error = error{
     ContextTooLong,
     InvalidMessageRepresentative,
     SigningFailed,
+    FaultDetected,
 };
+
+/// Test-only fault injection: flips the low bit of s2[0] after sampling, before encoding.
+var test_fault_s2 = false;
 
 /// Decoded signing key with its precomputed FFT basis and signing scratch space.
 /// Sized for any degree up to 1024; about 120 kB, so prefer `init` on caller storage.
@@ -41,6 +47,8 @@ pub const SigningKey = struct {
     verifying_key: [params.verifyingKeySize(params.logn_max)]u8,
     hashed_verifying_key: [params.hashed_key_size]u8,
     hashed_signing_key: [hashed_signing_key_size]u8,
+    /// Expected public key, decoded once; every signature is verified against it before release.
+    public_key: VerifyingKey,
     /// Basis [[g, -f], [G, -F]] in FFT representation: b00, b01, b10, b11.
     basis: [4 * n_max]f64,
     scratch_i16: [n_max]i16,
@@ -63,6 +71,7 @@ pub const SigningKey = struct {
         self.logn = logn;
         try self.decodeSmallPolynomials(bytes);
         try self.recomputePublicParts();
+        try self.decodePublicKey();
         self.computeBasis();
     }
 
@@ -79,6 +88,16 @@ pub const SigningKey = struct {
             return error.InvalidSigningKey;
         std.debug.assert(offset + params.hashed_key_size == bytes.len);
         @memcpy(&self.hashed_verifying_key, bytes[offset..]);
+    }
+
+    /// Decode h from the recomputed verifying key; its hash must match the one carried by the signing key.
+    fn decodePublicKey(self: *SigningKey) Error!void {
+        const verifying_key = self.verifying_key[0..params.verifyingKeySize(self.logn)];
+        self.public_key = VerifyingKey.decode(verifying_key) catch return error.InvalidSigningKey;
+        std.debug.assert(self.public_key.logn == self.logn);
+        if (!std.mem.eql(u8, &self.public_key.hashed_key, &self.hashed_verifying_key)) {
+            return error.InvalidSigningKey;
+        }
     }
 
     /// Recompute G = g*F/f and h = g/f modulo q, then encode the verifying key.
@@ -146,6 +165,8 @@ pub const SigningKey = struct {
 
     /// Sign `message` (raw, or a pre-hash identified by `id`) under `context`.
     /// `randomness` must be 40 fresh random bytes; `signature` must have exactly the signature length.
+    /// The signature is verified against the expected public key before it is released; on a
+    /// mismatch it is zeroed and `error.FaultDetected` is returned.
     pub fn sign(
         self: *SigningKey,
         randomness: *const [randomness_size]u8,
@@ -170,6 +191,10 @@ pub const SigningKey = struct {
         shake.update(randomness);
         shake.squeeze(&seed);
         if (!self.signWithSeed(&seed, &mu, signature)) return error.SigningFailed;
+        if (!self.public_key.verifyMu(signature, &mu)) {
+            @memset(signature, 0);
+            return error.FaultDetected;
+        }
     }
 
     fn signWithSeed(self: *SigningKey, seed: *const [randomness_size]u8, mu: *const [params.mu_size]u8, signature: []u8) bool {
@@ -187,6 +212,7 @@ pub const SigningKey = struct {
             hash.hashToPoint(&nonce, mu, hashed);
             self.sampleLatticePoint(&sampler, hashed);
             if (!self.shortVector(hashed)) continue;
+            if (builtin.is_test and test_fault_s2) self.scratch_i16[0] ^= 1;
             if (codec.compressedEncode(self.scratch_i16[0..n], signature[1 + params.nonce_size ..])) {
                 signature[0] = signature_header + @as(u8, @intCast(self.logn));
                 @memcpy(signature[1..][0..params.nonce_size], &nonce);
@@ -321,4 +347,85 @@ test {
     _ = fft;
     _ = @import("sign/sampler.zig");
     _ = @import("sign/kat_test.zig");
+}
+
+const keygen = @import("keygen.zig");
+
+var test_scratch: keygen.Scratch = undefined;
+var test_key: SigningKey = undefined;
+
+const TestKeyPair = struct {
+    signing_key: [params.signingKeySize(params.logn_512)]u8,
+    verifying_key: [params.verifyingKeySize(params.logn_512)]u8,
+};
+
+fn testKeyPair() TestKeyPair {
+    var pair: TestKeyPair = undefined;
+    const seed = [_]u8{7} ** params.seed_size;
+    keygen.generate(params.logn_512, &seed, &pair.signing_key, &pair.verifying_key, &test_scratch);
+    return pair;
+}
+
+fn expectFaultDetected(key: *SigningKey) !void {
+    const randomness = [_]u8{3} ** randomness_size;
+    var signature = [_]u8{0xAA} ** params.signatureSize(params.logn_512);
+    try std.testing.expectError(error.FaultDetected, key.sign(&randomness, "", .raw, "message", &signature));
+    try std.testing.expect(std.mem.allEqual(u8, &signature, 0));
+}
+
+fn expectValidSignature(key: *SigningKey, verifying_key: []const u8) !void {
+    const randomness = [_]u8{3} ** randomness_size;
+    var signature: [params.signatureSize(params.logn_512)]u8 = undefined;
+    try key.sign(&randomness, "", .raw, "message", &signature);
+    const public_key = try VerifyingKey.decode(verifying_key);
+    try std.testing.expect(try public_key.verify(&signature, "", .raw, "message"));
+}
+
+test "a fault in s2 is detected and the signature is zeroed" {
+    const pair = testKeyPair();
+    try test_key.init(&pair.signing_key);
+    test_fault_s2 = true;
+    defer test_fault_s2 = false;
+    try expectFaultDetected(&test_key);
+    test_fault_s2 = false;
+    try expectValidSignature(&test_key, &pair.verifying_key);
+}
+
+fn flipBasisBit(key: *SigningKey, index: usize, bit: u6) void {
+    std.debug.assert(index < 4 * params.degree(key.logn));
+    const bits: *u64 = @ptrCast(&key.basis[index]);
+    bits.* ^= @as(u64, 1) << bit;
+}
+
+test "a corrupted f or F in the FFT basis is detected" {
+    const pair = testKeyPair();
+    const n = params.degree(params.logn_512);
+    for ([_]usize{ n + 5, 3 * n + 5 }) |index| {
+        try test_key.init(&pair.signing_key);
+        flipBasisBit(&test_key, index, 52);
+        try expectFaultDetected(&test_key);
+    }
+}
+
+test "a corrupted g or G in the FFT basis still gives a signature valid for the expected key" {
+    const pair = testKeyPair();
+    const n = params.degree(params.logn_512);
+    for ([_]usize{ 5, 2 * n + 5 }) |index| {
+        try test_key.init(&pair.signing_key);
+        flipBasisBit(&test_key, index, 52);
+        try expectValidSignature(&test_key, &pair.verifying_key);
+    }
+}
+
+test "a corrupted public key in memory fails closed" {
+    const pair = testKeyPair();
+    try test_key.init(&pair.signing_key);
+    test_key.public_key.h[0] ^= 1;
+    try expectFaultDetected(&test_key);
+}
+
+test "a signing key whose hashed verifying key does not match is rejected" {
+    var pair = testKeyPair();
+    pair.signing_key[pair.signing_key.len - 1] ^= 1;
+    try std.testing.expectError(error.InvalidSigningKey, test_key.init(&pair.signing_key));
 }

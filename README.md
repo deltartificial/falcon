@@ -12,14 +12,18 @@ aarch64 and on x86_64.
 Keys and signatures match the FN-DSA reference vectors byte for byte (`src/testdata`): 90 known
 answers from n = 4 to n = 1024, raw and pre-hashed messages, checked end to end.
 
+Every signature is verified against the public key before it is returned; a signature that does
+not verify, the mark of a fault during signing, is zeroed and reported as `error.FaultDetected`
+([docs/HARDENING.md](docs/HARDENING.md)).
+
 ## Speed
 
 Apple M4 Pro, `ReleaseFast`, one core:
 
 | Scheme      | Key pair | Sign   | Verify |
 | ----------- | -------- | ------ | ------ |
-| Falcon-512  | 2.2 ms   | 101 µs | 6.4 µs |
-| Falcon-1024 | 11.1 ms  | 199 µs | 13 µs  |
+| Falcon-512  | 2.2 ms   | 107 µs | 6.4 µs |
+| Falcon-1024 | 11.1 ms  | 216 µs | 13 µs  |
 
 ## Use
 
