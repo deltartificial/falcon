@@ -37,9 +37,19 @@ Corrupting the key in memory after decoding is caught or harmless to the release
   s1 from s2 and h, so the signature is genuinely valid for the expected key.
 - The integer f, g, F, G are not read after decoding.
 
-The tests inject each of these (`src/sign.zig`), plus a flipped coefficient of s2 through a hook
-compiled only in tests, and check the error and the zeroed buffer. The known-answer outputs are
-unchanged.
+The tests inject each of these (`src/sign.zig`), plus a flipped coefficient of s2 through the
+hooks of `src/fault.zig` (compiled in for tests and `dst/` only), and check the error and the
+zeroed buffer. The known-answer outputs are unchanged.
+
+The simulation in `dst/` flips seeded bits in s2, the sampled vector, the encoded signature and
+the FFT basis (see `dst/README.md`). Two outcomes it found are now handled:
+
+- A corrupted basis (an exponent bit, NaN) could leave the Gaussian sampler rejecting forever.
+  Its rejection loop is bounded at 256 rounds (an honest basis needs more with probability below
+  2^-256); a sampler that runs out marks the attempt failed, and signing moves to the next attempt
+  or returns `error.SigningFailed`.
+- `error.SigningFailed` left in the buffer whatever the last failed attempt had encoded of a
+  rejected s2. The buffer is now zeroed on that error too.
 
 ## Cost
 

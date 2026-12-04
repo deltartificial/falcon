@@ -1,0 +1,94 @@
+# Mutations applied one at a time by scripts/dst-mutations; every one must be killed.
+# A block: "name", "file", then one or more "from" lines and zero or more "to" lines, each
+# followed by one space and the source line verbatim (indentation included). Blocks are
+# separated by blank lines.
+
+name verify-norm-comparison
+file src/verify.zig
+from         return norm_s1 + norm_s2 <= mq.squared_norm_bound[logn];
+to           return norm_s1 + norm_s2 > mq.squared_norm_bound[logn];
+
+name verify-norm-bound-raised
+file src/mq.zig
+from     3842630, 7959734, 16468416, 34034726, 70265242,
+to       3842630, 7959734, 16468416, 35034726, 70265242,
+
+name verify-signature-header-ignored
+file src/verify.zig
+from         if (signature[0] != signature_header_base + logn) return false;
+
+name verify-signature-longer-accepted
+file src/verify.zig
+from         if (signature.len != params.signatureSize(logn)) return false;
+to           if (signature.len < params.signatureSize(logn)) return false;
+
+name verifying-key-kind-ignored
+file src/verify.zig
+from         if (header & header_kind_mask != 0) return error.InvalidKey;
+
+name signing-key-kind-ignored
+file src/sign.zig
+from         if (bytes[0] & 0xF0 != signing_key_header) return error.InvalidSigningKey;
+to           if (bytes[0] & 0x0F != bytes[0] & 0x0F) return error.InvalidSigningKey;
+
+name signing-key-hash-check-dropped
+file src/sign.zig
+from         if (!std.mem.eql(u8, &self.public_key.hashed_key, &self.hashed_verifying_key)) {
+to           if (false) {
+
+name fault-self-check-dropped
+file src/sign.zig
+from         if (!self.public_key.verifyMu(signature, &mu)) {
+to           if (false) {
+
+name fault-buffer-not-zeroed
+file src/sign.zig
+from         if (!self.public_key.verifyMu(signature, &mu)) {
+from             @memset(signature, 0);
+to           if (!self.public_key.verifyMu(signature, &mu)) {
+
+name signing-failed-buffer-not-zeroed
+file src/sign.zig
+from         if (!self.signWithSeed(&seed, &mu, signature)) {
+from             @memset(signature, 0);
+to           if (!self.signWithSeed(&seed, &mu, signature)) {
+
+name hedging-ignores-randomness
+file src/sign.zig
+from         shake.update(randomness);
+to           _ = randomness;
+
+name mu-ignores-hash-identifier
+file src/hash.zig
+from     if (!raw) shake.update(id.oid);
+
+name compressed-decode-bound-off-by-one
+file src/codec.zig
+from         magnitude += @as(u32, zeros) << 7;
+from         if (magnitude > coefficient_bound) return false;
+to           magnitude += @as(u32, zeros) << 7;
+to           if (magnitude >= coefficient_bound) return false;
+
+name compressed-decode-read-off-by-one
+file src/codec.zig
+from     for (v) |*coefficient| {
+from         if (read >= in.len) return false;
+to       for (v) |*coefficient| {
+to           if (read > in.len) return false;
+
+name compressed-decode-minus-zero-accepted
+file src/codec.zig
+from         if (sign & ((magnitude -% 1) >> 31) != 0) return false;
+
+name compressed-decode-padding-ignored
+file src/codec.zig
+from         if (byte != 0) return false;
+to           if (byte != byte) return false;
+
+name trim-decode-minimum-accepted
+file src/codec.zig
+from             if (extended == 0 -% sign) return null;
+
+name modq-decode-overflow-ignored
+file src/codec.zig
+from     if (overflow & 0x8000 == 0) return null;

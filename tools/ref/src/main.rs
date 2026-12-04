@@ -321,9 +321,53 @@ fn write_random(logn: u32, count: u32, label: &str) {
     out.flush().unwrap();
 }
 
+fn hex_field(field: &str) -> Vec<u8> {
+    if field == "-" {
+        Vec::new()
+    } else {
+        hex::decode(field).unwrap()
+    }
+}
+
+/// Per input line `logn seed randomness context identifier message` (hex, "-" when empty), prints
+/// `signing_key verifying_key signature`.
+fn answer_stdin() {
+    let mut out = std::io::stdout().lock();
+    for line in std::io::stdin().lines() {
+        let line = line.unwrap();
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        assert_eq!(fields.len(), 6, "expected 6 fields");
+        let logn: u32 = fields[0].parse().unwrap();
+        assert!((LOGN_MIN..=LOGN_MAX).contains(&logn));
+        let (seed, randomness) = (hex_field(fields[1]), hex_field(fields[2]));
+        let (context, identifier, message) = (
+            hex_field(fields[3]),
+            hex_field(fields[4]),
+            hex_field(fields[5]),
+        );
+        let pair = generate(logn, &seed);
+        let signature = sign(
+            logn,
+            &pair.signing_key,
+            &randomness,
+            &context,
+            &HashIdentifier(&identifier),
+            &message,
+        );
+        let fields = [
+            hex::encode(&pair.signing_key),
+            hex::encode(&pair.verifying_key),
+            hex::encode(&signature),
+        ];
+        writeln!(out, "{}", fields.join(" ")).unwrap();
+        out.flush().unwrap();
+    }
+}
+
 fn main() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     match arguments.as_slice() {
+        [flag] if flag == "--stdin" => answer_stdin(),
         [directory] => {
             let mut vectors = Vectors::default();
             for logn in LOGN_MIN..=LOGN_MAX {
@@ -338,7 +382,7 @@ fn main() {
             write_random(logn.parse().unwrap(), count.parse().unwrap(), label);
         }
         _ => {
-            eprintln!("usage: ref DIRECTORY | ref --random LOGN COUNT [LABEL]");
+            eprintln!("usage: ref DIRECTORY | ref --random LOGN COUNT [LABEL] | ref --stdin");
             std::process::exit(2);
         }
     }
