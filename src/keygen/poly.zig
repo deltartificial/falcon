@@ -1,0 +1,341 @@
+const std = @import("std");
+const mp = @import("mp31.zig");
+const zint = @import("zint31.zig");
+const fxp = @import("fxp.zig");
+
+const Fxr = fxp.Fxr;
+const reverse_bits = 10;
+
+inline fn degree(logn: u32) usize {
+    return @as(usize, 1) << @intCast(logn);
+}
+
+fn primitiveRoot(logn: u32, root: u32, p: u32, p0i: u32) u32 {
+    std.debug.assert(logn <= reverse_bits);
+    var g = root;
+    var i = logn;
+    while (i < reverse_bits) : (i += 1) g = mp.mmul(g, g, p, p0i);
+    return g;
+}
+
+fn fillRoots(logn: u32, root: u32, start: u32, p: u32, p0i: u32, out: []u32) void {
+    const n = degree(logn);
+    std.debug.assert(out.len >= n);
+    const shift: u4 = @intCast(reverse_bits - logn);
+    var x = start;
+    for (0..n) |i| {
+        out[mp.reverse10[i << shift]] = x;
+        x = mp.mmul(x, root, p, p0i);
+    }
+}
+
+pub fn makeRoots(logn: u32, g: u32, p: u32, p0i: u32, gm: []u32) void {
+    fillRoots(logn, primitiveRoot(logn, g, p, p0i), mp.montgomeryOne(p), p, p0i, gm);
+}
+
+pub fn makeInverseRoots(logn: u32, ig: u32, p: u32, p0i: u32, igm: []u32) void {
+    fillRoots(logn, primitiveRoot(logn, ig, p, p0i), mp.montgomeryHalf(p), p, p0i, igm);
+}
+
+pub fn makeBothRoots(logn: u32, prime: mp.SmallPrime, gm: []u32, igm: []u32) void {
+    makeRoots(logn, prime.g, prime.p, prime.p0i, gm);
+    makeInverseRoots(logn, prime.ig, prime.p, prime.p0i, igm);
+}
+
+pub fn ntt(logn: u32, a: []u32, gm: []const u32, p: u32, p0i: u32) void {
+    if (logn == 0) return;
+    const n = degree(logn);
+    std.debug.assert(a.len >= n);
+    var t = n;
+    var m: usize = 1;
+    while (m < n) : (m <<= 1) {
+        const ht = t >> 1;
+        var j0: usize = 0;
+        for (0..m) |i| {
+            const s = gm[i + m];
+            for (a[j0..][0..ht], a[j0 + ht ..][0..ht]) |*x1, *x2| {
+                const y = mp.mmul(x2.*, s, p, p0i);
+                const x = x1.*;
+                x1.* = mp.add(x, y, p);
+                x2.* = mp.sub(x, y, p);
+            }
+            j0 += t;
+        }
+        t = ht;
+    }
+}
+
+pub fn inverseNtt(logn: u32, a: []u32, igm: []const u32, p: u32, p0i: u32) void {
+    if (logn == 0) return;
+    const n = degree(logn);
+    std.debug.assert(a.len >= n);
+    var t: usize = 1;
+    var hm = n >> 1;
+    while (hm > 0) : (hm >>= 1) {
+        const dt = t << 1;
+        var j0: usize = 0;
+        for (0..hm) |i| {
+            const s = igm[i + hm];
+            for (a[j0..][0..t], a[j0 + t ..][0..t]) |*x1, *x2| {
+                const x = x1.*;
+                const y = x2.*;
+                x1.* = mp.half(mp.add(x, y, p), p);
+                x2.* = mp.mmul(mp.sub(x, y, p), s, p, p0i);
+            }
+            j0 += dt;
+        }
+        t = dt;
+    }
+}
+
+pub fn setSmall(logn: u32, f: []const i8, p: u32, d: []u32) void {
+    const n = degree(logn);
+    for (f[0..n], d[0..n]) |x, *y| y.* = mp.set(x, p);
+}
+
+pub inline fn signExtend31(x: u32) u32 {
+    return x | ((x & 0x40000000) << 1);
+}
+
+pub fn setSigned(logn: u32, f: []u32, p: u32) void {
+    for (f[0..degree(logn)]) |*x| x.* = mp.set(@bitCast(signExtend31(x.*)), p);
+}
+
+pub fn normalize(logn: u32, f: []u32, p: u32) void {
+    for (f[0..degree(logn)]) |*x| x.* = @bitCast(mp.norm(x.*, p));
+}
+
+pub fn maxBitLength(logn: u32, x: []const u32, xlen: usize) u32 {
+    const n = degree(logn);
+    var t: u32 = 0;
+    var tk: u32 = 0;
+    for (0..n) |i| {
+        const m = (0 -% (x[i + ((xlen - 1) << @intCast(logn))] >> 30)) & 0x7FFFFFFF;
+        var c: u32 = 0;
+        var ck: u32 = 0;
+        for (0..xlen) |j| {
+            const w = x[i + (j << @intCast(logn))] ^ m;
+            const nz = ((w -% 1) >> 31) -% 1;
+            c ^= nz & (c ^ w);
+            ck ^= nz & (ck ^ @as(u32, @intCast(j)));
+        }
+        const nz1 = tk -% ck;
+        const nz2 = ((tk ^ ck) -% 1) & (t -% c);
+        const nz = mp.topBitMask(nz1 | nz2);
+        t ^= nz & (t ^ c);
+        tk ^= nz & (tk ^ ck);
+    }
+    return 31 * tk + zint.bitLength(t);
+}
+
+pub const DivRem = struct { quotient: u32, remainder: u32 };
+
+pub inline fn divRem31(x: u32) DivRem {
+    std.debug.assert(x <= 63487);
+    const quotient = (x *% 67651) >> 21;
+    return .{ .quotient = quotient, .remainder = x - 31 * quotient };
+}
+
+inline fn wordSelect(t: u32, target: u32) u32 {
+    return @bitCast(@as(i32, @bitCast((t ^ target) -% 1)) >> 16);
+}
+
+inline fn signBelow(x: i32) u32 {
+    return @bitCast(x >> 31);
+}
+
+pub fn bigToFixed(logn: u32, f: []const u32, flen: usize, sc: u32, d: []Fxr) void {
+    const n = degree(logn);
+    if (flen == 0) {
+        @memset(d[0..n], Fxr.zero);
+        return;
+    }
+    const split = divRem31(sc);
+    var sch = split.quotient;
+    var scl = split.remainder;
+    const t = (scl -% 1) >> 5;
+    sch -%= t & 1;
+    scl |= t & 31;
+    const t0 = (sch -% 1) & 0xFFFF;
+    const t1 = sch & 0xFFFF;
+    const t2 = (sch +% 1) & 0xFFFF;
+    const low_shift: u5 = @intCast(scl - 1);
+    const mid_shift: u5 = @intCast(32 - scl);
+    const high_shift: u5 = @intCast(31 - scl);
+    const ff: i32 = @bitCast(@as(u32, @truncate(flen)) -% sch);
+    for (0..n) |i| {
+        var w0: u32 = 0;
+        var w1: u32 = 0;
+        var w2: u32 = 0;
+        for (0..flen) |j| {
+            const w = f[i + (j << @intCast(logn))];
+            const tj: u32 = @intCast(j);
+            w0 |= w & wordSelect(tj, t0);
+            w1 |= w & wordSelect(tj, t1);
+            w2 |= w & wordSelect(tj, t2);
+        }
+        const ws = (0 -% (f[i + ((flen - 1) << @intCast(logn))] >> 30)) >> 1;
+        w0 |= ws & signBelow(ff);
+        w1 |= ws & signBelow(ff -% 1);
+        w2 |= ws & signBelow(ff -% 2);
+        w2 |= (w2 & 0x40000000) << 1;
+        const xl = (w0 >> low_shift) | (w1 << mid_shift);
+        const xh = (w1 >> @intCast(scl)) | (w2 << high_shift);
+        d[i] = Fxr.fromScaled32(@as(u64, xl) | (@as(u64, xh) << 32));
+    }
+}
+
+pub fn subScaled(logn: u32, big_f: []u32, big_len: usize, f: []const u32, flen_full: usize, k: []const u32, sc: u32) void {
+    if (flen_full == 0) return;
+    const split = divRem31(sc);
+    if (split.quotient >= big_len) return;
+    const flen = @min(flen_full, big_len - split.quotient);
+    const n = degree(logn);
+    for (0..n) |i| {
+        const kf: i32 = @bitCast(0 -% k[i]);
+        for (i..n) |j| {
+            zint.addScaledMulSmall(big_f[j..], big_len, f[j - i ..], flen, n, kf, split.quotient, split.remainder);
+        }
+        for (0..i) |j| {
+            zint.addScaledMulSmall(big_f[j..], big_len, f[j + n - i ..], flen, n, 0 -% kf, split.quotient, split.remainder);
+        }
+    }
+}
+
+pub fn subScaledNtt(logn: u32, big_f: []u32, big_len: usize, f: []const u32, flen: usize, k: []const u32, sc: u32, tmp: []u32) void {
+    std.debug.assert(logn >= 3);
+    const n = degree(logn);
+    const tlen = flen + 1;
+    std.debug.assert(tmp.len >= n * (tlen + 3));
+    const gm = tmp[0..n];
+    const igm = tmp[n .. 2 * n];
+    const fk = tmp[2 * n .. 2 * n + tlen * n];
+    const t1 = tmp[2 * n + tlen * n ..];
+    for (0..tlen) |i| {
+        const prime = mp.primes[i];
+        const p = prime.p;
+        const p0i = prime.p0i;
+        makeBothRoots(logn, prime, gm, igm);
+        for (k[0..n], t1[0..n]) |kv, *x| x.* = mp.set(@bitCast(kv), p);
+        ntt(logn, t1, gm, p, p0i);
+        const fs = f[i * n ..][0..n];
+        const ff = fk[i * n ..][0..n];
+        for (ff, t1[0..n], fs) |*z, x, y| z.* = mp.mmul(mp.mmul(x, y, p, p0i), prime.r2, p, p0i);
+        inverseNtt(logn, ff, igm, p, p0i);
+    }
+    zint.rebuildCrt(fk, tlen, n, 1, true, t1);
+    const split = divRem31(sc);
+    for (0..n) |i| zint.subScaled(big_f[i..], big_len, fk[i..], tlen, n, split.quotient, split.remainder);
+}
+
+fn toRnsDepth1(n: usize, big_f: []u32, big_len: usize) void {
+    if (big_len == 1) {
+        for (big_f[0..n]) |*x| x.* = mp.set(@bitCast(signExtend31(x.*)), mp.primes[0].p);
+        return;
+    }
+    std.debug.assert(big_len == 2);
+    const first = mp.primes[0];
+    const second = mp.primes[1];
+    const z0 = mp.half(first.r2, first.p);
+    const z1 = mp.half(second.r2, second.p);
+    for (big_f[0..n], big_f[n .. 2 * n]) |*low, *high| {
+        const xl = low.*;
+        const xh: i32 = @bitCast(signExtend31(high.*));
+        const r0 = mp.add(mp.setUnsigned(xl, first.p), mp.mmul(mp.set(xh, first.p), z0, first.p, first.p0i), first.p);
+        const r1 = mp.add(mp.setUnsigned(xl, second.p), mp.mmul(mp.set(xh, second.p), z1, second.p, second.p0i), second.p);
+        low.* = r0;
+        high.* = r1;
+    }
+}
+
+fn fromRnsDepth1(n: usize, big_f: []u32, big_len: usize) void {
+    if (big_len == 1) {
+        const p = mp.primes[0].p;
+        for (big_f[0..n]) |*x| x.* = @as(u32, @bitCast(mp.norm(x.*, p))) & 0x7FFFFFFF;
+        return;
+    }
+    const p0 = mp.primes[0].p;
+    const second = mp.primes[1];
+    const pp = @as(u64, p0) * @as(u64, second.p);
+    const hpp = pp >> 1;
+    for (big_f[0..n], big_f[n .. 2 * n]) |*low, *high| {
+        const x0 = low.*;
+        const x1 = high.*;
+        const x0m1 = x0 -% (second.p & ~mp.topBitMask(x0 -% second.p));
+        const y = mp.mmul(mp.sub(x1, x0m1, second.p), second.s, second.p, second.p0i);
+        var z = @as(u64, x0) + @as(u64, p0) * @as(u64, y);
+        z -%= pp & (0 -% ((hpp -% z) >> 63));
+        low.* = @as(u32, @truncate(z)) & 0x7FFFFFFF;
+        high.* = @as(u32, @truncate(z >> 31)) & 0x7FFFFFFF;
+    }
+}
+
+fn scaleFactor(sc: u32, prime: mp.SmallPrime) u32 {
+    var scv = mp.mmul(@as(u32, 1) << @intCast(sc & 31), prime.r2, prime.p, prime.p0i);
+    for (0..sc >> 5) |_| scv = mp.mmul(scv, prime.r2, prime.p, prime.p0i);
+    return scv;
+}
+
+fn unscaleK(logn: u32, k: []u32, sc: u32, prime: mp.SmallPrime) void {
+    const shift: u5 = @intCast((0 -% sc) & 31);
+    var scv: u32 = @as(u32, 1) << shift;
+    for (0..sc >> 5) |_| scv = mp.mmul(scv, 1, prime.p, prime.p0i);
+    for (k[0..degree(logn)]) |*x| x.* = @bitCast(mp.norm(mp.mmul(scv, x.*, prime.p, prime.p0i), prime.p));
+}
+
+fn subtractFieldNorm(logn: u32, fu: []u32, k: []const u32, f: []const i8, prime: mp.SmallPrime, gm: []const u32, t1: []u32, t2: []u32) void {
+    const n = degree(logn);
+    const hn = n >> 1;
+    const p = prime.p;
+    const p0i = prime.p0i;
+    const r3 = mp.mmul(prime.r2, prime.r2, p, p0i);
+    for (0..n) |j| {
+        t1[j] = mp.set(f[2 * j], p);
+        t2[j] = mp.set(f[2 * j + 1], p);
+    }
+    ntt(logn, t1, gm, p, p0i);
+    ntt(logn, t2, gm, p, p0i);
+    for (0..hn) |j| {
+        const xv0 = gm[j + hn];
+        const xv1 = p - xv0;
+        const xe0 = mp.mmul(t1[2 * j], t1[2 * j], p, p0i);
+        const xe1 = mp.mmul(t1[2 * j + 1], t1[2 * j + 1], p, p0i);
+        const xo0 = mp.mmul(t2[2 * j], t2[2 * j], p, p0i);
+        const xo1 = mp.mmul(t2[2 * j + 1], t2[2 * j + 1], p, p0i);
+        const xf0 = mp.sub(xe0, mp.mmul(xo0, xv0, p, p0i), p);
+        const xf1 = mp.sub(xe1, mp.mmul(xo1, xv1, p, p0i), p);
+        const xkf0 = mp.mmul(mp.mmul(xf0, k[2 * j], p, p0i), r3, p, p0i);
+        const xkf1 = mp.mmul(mp.mmul(xf1, k[2 * j + 1], p, p0i), r3, p, p0i);
+        fu[2 * j] = mp.sub(fu[2 * j], xkf0, p);
+        fu[2 * j + 1] = mp.sub(fu[2 * j + 1], xkf1, p);
+    }
+}
+
+pub fn subKfScaledDepth1(logn_top: u32, big_f: []u32, big_len: usize, k: []u32, sc: u32, f: []const i8, tmp: []u32) void {
+    const logn = logn_top - 1;
+    const n = degree(logn);
+    std.debug.assert(tmp.len >= 3 * n);
+    const gm = tmp[0..n];
+    const t1 = tmp[n .. 2 * n];
+    const t2 = tmp[2 * n .. 3 * n];
+    toRnsDepth1(n, big_f, big_len);
+    for (0..big_len) |i| {
+        const prime = mp.primes[i];
+        const p = prime.p;
+        const p0i = prime.p0i;
+        makeRoots(logn, prime.g, p, p0i, gm);
+        const scv = scaleFactor(sc, prime);
+        for (k[0..n]) |*x| x.* = mp.mmul(scv, mp.set(@bitCast(x.*), p), p, p0i);
+        ntt(logn, k, gm, p, p0i);
+        const fu = big_f[i * n ..][0..n];
+        ntt(logn, fu, gm, p, p0i);
+        subtractFieldNorm(logn, fu, k, f, prime, gm, t1, t2);
+        makeInverseRoots(logn, prime.ig, p, p0i, t1);
+        inverseNtt(logn, fu, t1, p, p0i);
+        if (i + 1 < big_len) {
+            inverseNtt(logn, k, t1, p, p0i);
+            unscaleK(logn, k, sc, prime);
+        }
+    }
+    fromRnsDepth1(n, big_f, big_len);
+}

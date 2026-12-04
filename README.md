@@ -1,8 +1,35 @@
 # falcon
 
-Fast, zero-allocation FN-DSA (Falcon, FIPS 206) in Zig: Falcon-512 and Falcon-1024.
+FN-DSA, the Falcon signature scheme of FIPS 206, written in Zig for speed and nothing else in the
+way: Falcon-512 and Falcon-1024, key generation, signing and verification.
 
-Goals: keys and signatures byte-identical to FIPS 206, signing well under a millisecond for
-Falcon-512, std only, no allocator in the library.
+The library pulls in no dependency beyond Zig's standard library, never allocates, and holds no
+source of randomness. Every buffer comes from the caller, and so does every seed: 32 bytes to
+generate a key pair, 40 random bytes to sign. Key generation runs on integers alone; signing uses
+native `f64` in strict IEEE mode, so a given key, message and seed give the same signature on
+aarch64 and on x86_64.
 
-Status: work in progress.
+Keys and signatures match the FN-DSA reference vectors byte for byte (`src/testdata`): 90 known
+answers from n = 4 to n = 1024, raw and pre-hashed messages, checked end to end.
+
+## Speed
+
+Apple M4 Pro, `ReleaseFast`, one core:
+
+| Scheme      | Key pair | Sign   | Verify |
+| ----------- | -------- | ------ | ------ |
+| Falcon-512  | 2.2 ms   | 101 µs | 6.4 µs |
+| Falcon-1024 | 11.1 ms  | 199 µs | 13 µs  |
+
+## Use
+
+```sh
+zig build test                           # unit tests and known answers
+zig build bench -Doptimize=ReleaseFast   # the table above
+scripts/check                            # every mode, x86_64 under Rosetta, cross-builds, fmt
+```
+
+## Status
+
+FIPS 206 is still a draft. The encodings follow the reference's reading of it and will move with
+the final text.
