@@ -1,0 +1,28 @@
+# Node and browser bindings (WebAssembly)
+
+ESM package `falcon-wasm`: the library built for `wasm32-freestanding` (single-threaded, simd128),
+a small JavaScript wrapper and its TypeScript declarations. Node 20 or later, and browsers.
+
+```js
+import { HashId, init, keygen, VerifyingKey } from 'falcon-wasm';
+
+await init(); // fetches wasm/falcon.wasm next to the module; or init(bytes | URL | WebAssembly.Module)
+const { signingKey, verifyingKey } = keygen(512); // seed from crypto.getRandomValues, or keygen(512, seed)
+const signature = signingKey.sign('message', { context: 'context' }); // Uint8Array
+verifyingKey.verify(signature, 'message', { context: 'context' }); // true or false
+signingKey.sign(digest, { hashId: HashId.SHA256, randomness }); // pre-hashed, explicit 40 bytes
+new VerifyingKey(verifyingKey.bytes);
+```
+
+The module imports nothing and has no randomness source or allocator: JavaScript copies every
+buffer into linear memory above `__heap_base` for each call (growing it as needed) and wipes the
+area after any call that touched a secret. A `SigningKey` keeps only the encoded key and decodes
+it for each signature. `verify` returns `false` for a signature that does not verify and throws
+`FalconError` (with its `status`) for a bad argument. There is no batch verification: the module
+is single-threaded.
+
+```sh
+npm run build   # zig build wasm --prefix bindings/node: wasm/falcon.wasm
+npm test        # node:test against vectors/
+npm run bench
+```

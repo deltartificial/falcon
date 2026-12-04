@@ -2,7 +2,8 @@
 
 `build.zig.zon` holds the one version. `scripts/version` prints it, `scripts/version check` (run
 by `scripts/check`) checks that the Rust workspace (`bindings/rust/Cargo.toml` and its
-`Cargo.lock`) carries the same, and `scripts/version set X.Y.Z` writes it everywhere.
+`Cargo.lock`), `bindings/python/pyproject.toml` and `bindings/node/package.json` carry the same,
+and `scripts/version set X.Y.Z` writes it everywhere.
 
 1. Bump on a branch: `scripts/version set 0.1.0`, then `scripts/check`.
 2. Open a pull request (`chore: release 0.1.0`); merge once `check-success` is green.

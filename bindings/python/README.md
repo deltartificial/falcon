@@ -1,0 +1,34 @@
+# Python bindings
+
+Package `fndsa` (`falcon` is taken on PyPI), pure Python over the shared library through `ctypes`:
+no compiler and no dependency at install or run time.
+
+```python
+import fndsa
+from fndsa import HashId
+
+signing_key, verifying_key = fndsa.keygen(seed, degree=512)  # seed: 32 bytes, os.urandom when omitted
+signature = signing_key.sign(b"message", context=b"context")   # 40 random bytes from os.urandom
+verifying_key.verify(signature, b"message", context=b"context")  # True or False
+signing_key.sign(digest, hash_id=HashId.SHA256, randomness=r)  # pre-hashed, explicit randomness
+
+items = [fndsa.BatchItem(verifying_key, signature, b"message", b"context")]
+fndsa.verify_batch(items, workers=0)  # [True], on every core, GIL released
+```
+
+`SigningKey(bytes)` and `VerifyingKey(bytes)` decode an encoded key (`bytes(key)` gives it back);
+`verify` returns `False` for a signature that does not verify and raises `FalconError` (with its
+`status`) for a bad argument. A signing key is wiped by `clear()`, at the end of a `with` block or
+when collected. Calls release the GIL; a signing key signs one signature at a time.
+
+## Library
+
+The package loads `FALCON_LIBRARY` when set, else the library bundled in the package, else the
+repository's `zig-out/lib` build:
+
+```sh
+zig build -Doptimize=ReleaseFast        # at the repository root
+cd bindings/python
+python3 -m unittest discover -s tests   # vectors, round trips, negatives, batch
+pip install .                           # setup.py runs zig build (FALCON_ZIG) and bundles the library
+```
