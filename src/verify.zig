@@ -64,8 +64,7 @@ pub const VerifyingKey = struct {
         const norm_s2 = mq.signedSquaredNorm(logn, s2[0..n]);
         hash.hashToPoint(signature[nonce_offset..body_offset], mu, target[0..n]);
         mq.externalToInternal(logn, target[0..n]);
-        mq.signedToExternal(logn, s2[0..n], product[0..n]);
-        mq.externalToInternal(logn, product[0..n]);
+        mq.signedToInternal(logn, s2[0..n], product[0..n]);
         mq.toNtt(logn, product[0..n]);
         mq.multiplyNtt(logn, product[0..n], self.h[0..n]);
         mq.fromNtt(logn, product[0..n]);

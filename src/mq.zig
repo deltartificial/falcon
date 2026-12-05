@@ -71,6 +71,24 @@ pub fn signedToExternal(logn: u32, v: []const i16, out: []u16) void {
     }
 }
 
+/// signedToExternal then externalToInternal: x <= 0 becomes x + q.
+pub fn signedToInternal(logn: u32, v: []const i16, out: []u16) void {
+    const n = params.degree(logn);
+    std.debug.assert(v.len >= n);
+    std.debug.assert(out.len >= n);
+    if (n < lanes) {
+        signedToExternal(logn, v, out);
+        return externalToInternal(logn, out);
+    }
+    var start: usize = 0;
+    while (start < n) : (start += lanes) {
+        const x: @Vector(lanes, i16) = v[start..][0..lanes].*;
+        const raw: Lanes = @bitCast(x);
+        const lifted = raw +% modulus_lanes;
+        storeLanes(out, start, @select(u16, x <= @as(@Vector(lanes, i16), @splat(0)), lifted, raw));
+    }
+}
+
 pub fn smallToInternal(logn: u32, f: []const i8, out: []u16) void {
     const n = params.degree(logn);
     std.debug.assert(f.len >= n);
@@ -97,6 +115,14 @@ pub fn internalToSmall(logn: u32, d: []const u16, f: []i8) bool {
 pub fn externalToInternal(logn: u32, a: []u16) void {
     const n = params.degree(logn);
     std.debug.assert(a.len >= n);
+    if (n >= lanes) {
+        var start: usize = 0;
+        while (start < n) : (start += lanes) {
+            const x = loadLanes(a, start);
+            storeLanes(a, start, @select(u16, x == @as(Lanes, @splat(0)), modulus_lanes, x));
+        }
+        return;
+    }
     for (a[0..n]) |*value| {
         const x: u32 = value.*;
         value.* = @intCast(x + (q & ((x -% 1) >> 16)));
@@ -106,6 +132,14 @@ pub fn externalToInternal(logn: u32, a: []u16) void {
 pub fn internalToExternal(logn: u32, a: []u16) void {
     const n = params.degree(logn);
     std.debug.assert(a.len >= n);
+    if (n >= lanes) {
+        var start: usize = 0;
+        while (start < n) : (start += lanes) {
+            const x = loadLanes(a, start);
+            storeLanes(a, start, @select(u16, x == modulus_lanes, @as(Lanes, @splat(0)), x));
+        }
+        return;
+    }
     for (a[0..n]) |*value| {
         const x = @as(u32, value.*) -% q;
         value.* = @truncate(x +% (q & (x >> 16)));
@@ -377,6 +411,19 @@ pub fn multiplyNtt(logn: u32, a: []u16, b: []const u16) void {
     const n = params.degree(logn);
     std.debug.assert(a.len >= n);
     std.debug.assert(b.len >= n);
+    if (n >= lanes) {
+        // x * y * 2^-16, then times 2^32 * 2^-16: the plain product, as mmul twice gives it.
+        const scale: u16 = @intCast((@as(u64, 1) << 32) % q);
+        const scale_lanes: Lanes = @splat(scale);
+        const scale_prime: Lanes = @splat(scale *% q_inverse_negated_16);
+        var start: usize = 0;
+        while (start < n) : (start += lanes) {
+            const y = loadLanes(b, start);
+            const product = multiplyLanes(loadLanes(a, start), y, y *% @as(Lanes, @splat(q_inverse_negated_16)));
+            storeLanes(a, start, multiplyLanes(product, scale_lanes, scale_prime));
+        }
+        return;
+    }
     for (a[0..n], b[0..n]) |*x, y| {
         x.* = @intCast(multiply(multiply(x.*, y), montgomery_squared));
     }
@@ -398,12 +445,18 @@ pub fn subtractInternal(logn: u32, a: []u16, b: []const u16) void {
     const n = params.degree(logn);
     std.debug.assert(a.len >= n);
     std.debug.assert(b.len >= n);
+    if (n >= lanes) {
+        var start: usize = 0;
+        while (start < n) : (start += lanes) storeLanes(a, start, subLanes(loadLanes(a, start), loadLanes(b, start)));
+        return;
+    }
     for (a[0..n], b[0..n]) |*x, y| x.* = @intCast(sub(x.*, y));
 }
 
 pub fn squaredNormBounded(logn: u32, a: []const u16) u32 {
     const n = params.degree(logn);
     std.debug.assert(a.len >= n);
+    if (n >= lanes) return squaredNormBoundedLanes(n, a);
     var sum: u32 = 0;
     var saturated: u32 = 0;
     for (a[0..n]) |value| {
@@ -418,9 +471,39 @@ pub fn squaredNormBounded(logn: u32, a: []const u16) u32 {
     return sum | (0 -% (saturated >> 31));
 }
 
+/// squaredNormBounded on lanes. Each square is below 2^26, so the running sum cannot wrap past 2^32
+/// without first reaching 2^31: saturating on a 64-bit total of at least 2^31 is the same rule as
+/// saturating on any running sum with bit 31 set. Each lane adds at most n / lanes <= 64 squares.
+fn squaredNormBoundedLanes(n: usize, a: []const u16) u32 {
+    const Signed = @Vector(lanes, i32);
+    const half_q: Lanes = @splat((q - 1) >> 1);
+    const bound: Signed = @splat(codec.coefficient_bound);
+    var sums: @Vector(lanes, u32) = @splat(0);
+    var out_of_bound: @Vector(lanes, bool) = @splat(false);
+    var start: usize = 0;
+    while (start < n) : (start += lanes) {
+        const x = loadLanes(a, start);
+        const centred: Signed = @select(i32, x > half_q, @as(Signed, x) - @as(Signed, @splat(q)), @as(Signed, x));
+        sums += @bitCast(centred * centred);
+        out_of_bound = out_of_bound | (centred > bound) | (centred < -bound);
+    }
+    const total = @reduce(.Add, @as(@Vector(lanes, u64), sums));
+    if (total >= (1 << 31) or @reduce(.Or, out_of_bound)) return std.math.maxInt(u32);
+    return @intCast(total);
+}
+
 pub fn signedSquaredNorm(logn: u32, a: []const i16) u32 {
     const n = params.degree(logn);
     std.debug.assert(a.len >= n);
+    if (n >= lanes) {
+        var sums: @Vector(lanes, u32) = @splat(0);
+        var start: usize = 0;
+        while (start < n) : (start += lanes) {
+            const x: @Vector(lanes, i32) = @as(@Vector(lanes, i16), a[start..][0..lanes].*);
+            sums +%= @bitCast(x *% x);
+        }
+        return @reduce(.Add, sums);
+    }
     var sum: u32 = 0;
     for (a[0..n]) |value| {
         const x: i32 = value;
@@ -498,4 +581,78 @@ test "ntt round trip and division" {
     internalToExternal(logn, &d);
     try std.testing.expectEqual(@as(u16, 1), d[0]);
     for (d[1..]) |value| try std.testing.expectEqual(@as(u16, 0), value);
+}
+
+test "the vector passes of verification match their scalar forms" {
+    var prng = std.Random.DefaultPrng.init(11);
+    const random = prng.random();
+    var logn: u32 = 4;
+    while (logn <= params.logn_1024) : (logn += 1) {
+        const n = params.degree(logn);
+        for (0..20) |round| {
+            var signed: [1024]i16 = undefined;
+            var a: [1024]u16 = undefined;
+            var b: [1024]u16 = undefined;
+            for (signed[0..n], a[0..n], b[0..n]) |*s, *x, *y| {
+                s.* = switch (round) {
+                    0 => 0,
+                    1 => -codec.coefficient_bound,
+                    2 => codec.coefficient_bound,
+                    3 => -@as(i16, q - 1),
+                    else => random.intRangeAtMost(i16, -@as(i16, q - 1), q - 1),
+                };
+                x.* = switch (round) {
+                    0 => q,
+                    1 => 1,
+                    2 => (q - 1) >> 1,
+                    3 => (q + 1) >> 1,
+                    else => random.intRangeAtMost(u16, 1, q),
+                };
+                y.* = random.intRangeAtMost(u16, 1, q);
+            }
+            if (round == 4) for (a[0..n], 0..) |*x, index| {
+                x.* = if (index % 2 == 0) codec.coefficient_bound else q - codec.coefficient_bound;
+            };
+
+            var expected_norm: u32 = 0;
+            for (signed[0..n]) |value| expected_norm +%= @bitCast(@as(i32, value) * @as(i32, value));
+            try std.testing.expectEqual(expected_norm, signedSquaredNorm(logn, &signed));
+
+            var internal: [1024]u16 = undefined;
+            signedToInternal(logn, &signed, &internal);
+            for (signed[0..n], internal[0..n]) |value, got| {
+                const external: u32 = @intCast(@mod(@as(i32, value), @as(i32, q)));
+                try std.testing.expectEqual(@as(u16, @intCast(if (external == 0) q else external)), got);
+            }
+
+            var product = a;
+            multiplyNtt(logn, &product, &b);
+            for (a[0..n], b[0..n], product[0..n]) |x, y, got| {
+                try std.testing.expectEqual(@as(u16, @intCast(multiply(multiply(x, y), montgomery_squared))), got);
+            }
+
+            var difference = a;
+            subtractInternal(logn, &difference, &b);
+            for (a[0..n], b[0..n], difference[0..n]) |x, y, got| try std.testing.expectEqual(@as(u16, @intCast(sub(x, y))), got);
+
+            var expected_sum: u32 = 0;
+            var saturated: u32 = 0;
+            for (a[0..n]) |value| {
+                const x: u32 = value;
+                const above_half = ((q - 1) >> 1) -% x >> 16;
+                const y: i32 = @bitCast(x -% (above_half & q));
+                expected_sum +%= @bitCast(y *% y);
+                saturated |= expected_sum;
+                saturated |= @bitCast(codec.coefficient_bound - y);
+                saturated |= @bitCast(codec.coefficient_bound + y);
+            }
+            try std.testing.expectEqual(expected_sum | (0 -% (saturated >> 31)), squaredNormBounded(logn, &a));
+
+            var external = a;
+            internalToExternal(logn, &external);
+            for (a[0..n], external[0..n]) |x, got| try std.testing.expectEqual(if (x == q) 0 else x, got);
+            externalToInternal(logn, &external);
+            try std.testing.expectEqualSlices(u16, a[0..n], external[0..n]);
+        }
+    }
 }
