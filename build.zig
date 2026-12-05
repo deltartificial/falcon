@@ -137,7 +137,8 @@ fn addVectors(
     step.dependOn(&run.step);
 }
 
-/// C ABI: libfalcon.a and the shared library in zig-out/lib, falcon.h in zig-out/include.
+/// C ABI: libfalcon.a and the shared library in zig-out/lib, falcon.h in zig-out/include. For iOS
+/// only libfalcon.a: a shared library would link libSystem from the iOS SDK, and apps link static.
 fn addFfi(
     b: *std.Build,
     module: *std.Build.Module,
@@ -153,7 +154,8 @@ fn addFfi(
         .imports = &.{.{ .name = "falcon", .module = module }},
     });
     const step = b.step("test-ffi", "Run the C tests against the static and the shared library");
-    for ([_]std.builtin.LinkMode{ .static, .dynamic }) |linkage| {
+    const linkages: []const std.builtin.LinkMode = if (target.result.os.tag == .ios) &.{.static} else &.{ .static, .dynamic };
+    for (linkages) |linkage| {
         // LLVM: the self-hosted x86_64 backend of Zig 0.15.2 can write a malformed libfalcon.a.
         const library = b.addLibrary(.{ .name = "falcon", .root_module = ffi_module, .linkage = linkage, .use_llvm = true });
         library.installHeader(b.path("include/falcon.h"), "falcon.h");
