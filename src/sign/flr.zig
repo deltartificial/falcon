@@ -1,4 +1,8 @@
 const std = @import("std");
+const builtin = @import("builtin");
+
+/// FCVTZS and FCVTMS already saturate and map NaN to zero, as `trunc` and `floor` must.
+const saturating_conversions = builtin.cpu.arch == .aarch64;
 
 const two_pow_52: f64 = 4503599627370496.0;
 const two_pow_63: f64 = 9223372036854775808.0;
@@ -13,7 +17,17 @@ pub fn fromInt(value: anytype) f64 {
 }
 
 /// Saturating conversion with truncation toward zero; NaN maps to zero.
-pub fn trunc(x: f64) i64 {
+pub inline fn trunc(x: f64) i64 {
+    if (saturating_conversions) {
+        return asm ("fcvtzs %[out], %[in:d]"
+            : [out] "=r" (-> i64),
+            : [in] "w" (x),
+        );
+    }
+    return truncPortable(x);
+}
+
+fn truncPortable(x: f64) i64 {
     if (x != x) return 0;
     if (x >= two_pow_63) return std.math.maxInt(i64);
     if (x < -two_pow_63) return std.math.minInt(i64);
@@ -28,8 +42,30 @@ pub fn rint(x: f64) i64 {
 }
 
 /// Round toward minus infinity.
-pub fn floor(x: f64) i64 {
+pub inline fn floor(x: f64) i64 {
+    if (saturating_conversions) {
+        return asm ("fcvtms %[out], %[in:d]"
+            : [out] "=r" (-> i64),
+            : [in] "w" (x),
+        );
+    }
     return trunc(@floor(x));
+}
+
+test "trunc and floor saturate and map NaN to zero, on every target" {
+    const specials = [_]f64{
+        std.math.nan(f64),      std.math.inf(f64),       -std.math.inf(f64), two_pow_63,
+        -two_pow_63,            two_pow_63 * 2,          -two_pow_63 * 2,    9223372036854774784.0,
+        -9223372036854774784.0, 0.0,                     -0.0,               0.5,
+        -0.5,                   1.5,                     -1.5,               -1.0e-300,
+        std.math.floatMax(f64), -std.math.floatMax(f64),
+    };
+    var prng = std.Random.DefaultPrng.init(5);
+    for (0..10_000 + specials.len) |index| {
+        const x = if (index < specials.len) specials[index] else @as(f64, @bitCast(prng.random().int(u64)));
+        try std.testing.expectEqual(truncPortable(x), trunc(x));
+        try std.testing.expectEqual(truncPortable(@floor(x)), floor(x));
+    }
 }
 
 const expm_coefficients = [_]u64{
