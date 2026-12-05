@@ -134,8 +134,6 @@ pub fn compressedEncode(s: []const i16, out: []u8) bool {
 const low_part_bits = 8;
 /// Longest unary part of a coefficient within the bound, terminator included: 840 >> 7 zeros.
 const unary_bits_max = (coefficient_bound >> 7) + 1;
-/// Caps the run of zeros at unary_bits_max: any longer run is already over the bound.
-const unary_stop: u8 = 1 << unary_bits_max;
 
 /// Bits of the stream, least significant first, read from `in` up to 8 bytes at a time. Bits of
 /// `bits` above `count` are the next bits of the stream too (or zero past its end).
@@ -160,21 +158,41 @@ inline fn loadWindow(in: []const u8, byte: usize) u64 {
     return window;
 }
 
-/// One coefficient from the low bits of `window`, which it consumes; nonzero if out of bounds or
-/// a negative zero.
-inline fn decodeCoefficient(window: *u64, position: *usize, coefficient: *i16) u32 {
-    const low: u32 = @as(u8, @truncate(window.*));
-    const sign = low & 1;
-    const unary_window = @as(u8, @truncate(window.* >> low_part_bits)) | unary_stop;
-    const zeros: u32 = @ctz(unary_window);
-    const magnitude = (low >> 1) + (zeros << 7);
-    const used = low_part_bits + zeros + 1;
-    window.* >>= @intCast(used);
-    position.* += used;
-    const sign_word = 0 -% sign;
-    coefficient.* = @bitCast(@as(u16, @truncate((magnitude ^ sign_word) -% sign_word)));
-    return @intFromBool(magnitude > coefficient_bound) | (sign & @intFromBool(magnitude == 0));
-}
+/// The stop bit of the unary part in a bit-reversed window: a run of more than unary_bits_max
+/// zeros reads as unary_bits_max, already over the bound.
+const reversed_unary_stop: u64 = @as(u64, 1) << (63 - unary_bits_max);
+
+/// A group of coefficients read from one 64-bit window. The unary parts are counted as leading
+/// zeros of the bit-reversed window, so each coefficient depends on the previous one through a
+/// shift, an or, a count and an add.
+const Group = struct {
+    window: u64,
+    reversed: u64,
+    /// Bit of the window where the unary part of the next coefficient starts.
+    unary_start: u32,
+
+    inline fn init(in: []const u8, position: usize) Group {
+        const window = loadWindow(in, position >> 3) >> @intCast(position & 7);
+        return .{ .window = window, .reversed = @bitReverse(window), .unary_start = low_part_bits };
+    }
+
+    /// Bits of the window consumed so far.
+    inline fn used(self: Group) u32 {
+        return self.unary_start - low_part_bits;
+    }
+
+    /// The next coefficient; nonzero if out of bounds or a negative zero.
+    inline fn decode(self: *Group, coefficient: *i16) u32 {
+        const low: u32 = @as(u8, @truncate(self.window >> @intCast(self.unary_start - low_part_bits)));
+        const zeros: u32 = @clz((self.reversed << @intCast(self.unary_start)) | reversed_unary_stop);
+        self.unary_start += zeros + 1 + low_part_bits;
+        const sign = low & 1;
+        const magnitude = (low >> 1) + (zeros << 7);
+        const sign_word = 0 -% sign;
+        coefficient.* = @bitCast(@as(u16, @truncate((magnitude ^ sign_word) -% sign_word)));
+        return @intFromBool(magnitude > coefficient_bound) | (sign & @intFromBool(magnitude == 0));
+    }
+};
 
 /// Decode a compressed s2 into `v`: per coefficient the sign, 7 low bits, then the high bits in
 /// unary (zeros, then a one), least significant bit first. False for a magnitude above the bound,
@@ -185,15 +203,15 @@ pub fn compressedDecode(in: []const u8, v: []i16) bool {
     var invalid: u32 = 0;
     var start: usize = 0;
     while (start + group_size <= v.len) : (start += group_size) {
-        var window = loadWindow(in, position >> 3) >> @intCast(position & 7);
-        inline for (v[start..][0..group_size]) |*coefficient| {
-            invalid |= decodeCoefficient(&window, &position, coefficient);
-        }
+        var group = Group.init(in, position);
+        inline for (v[start..][0..group_size]) |*coefficient| invalid |= group.decode(coefficient);
+        position += group.used();
         if (position > bits_total) return false;
     }
     if (start < v.len) {
-        var window = loadWindow(in, position >> 3) >> @intCast(position & 7);
-        for (v[start..]) |*coefficient| invalid |= decodeCoefficient(&window, &position, coefficient);
+        var group = Group.init(in, position);
+        for (v[start..]) |*coefficient| invalid |= group.decode(coefficient);
+        position += group.used();
         if (position > bits_total) return false;
     }
     if (invalid != 0) return false;
