@@ -9,8 +9,8 @@ Keys and signatures are byte-identical to the reference vectors; every signature
 
 | Apple M1 Max (64 GB), ReleaseFast | Key pair | Sign   | Verify |
 | --------------------------------- | -------- | ------ | ------ |
-| Falcon-512                        | 2.2 ms   | 131 µs | 7.6 µs |
-| Falcon-1024                       | 11.0 ms  | 263 µs | 14.9 µs |
+| Falcon-512                        | 1.8 ms   | 122 µs | 6.4 µs |
+| Falcon-1024                       | 8.0 ms   | 243 µs | 12.6 µs |
 
 `zig build bench -Doptimize=ReleaseFast`, one thread.
 
