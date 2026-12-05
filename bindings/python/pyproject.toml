@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=70.1"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -8,6 +8,7 @@ version = "0.0.1"
 description = "FN-DSA (Falcon) signatures over the Zig library's C ABI, through ctypes"
 requires-python = ">=3.9"
 readme = "README.md"
+license = "MIT OR Apache-2.0"
 dependencies = []
 
 [tool.setuptools]
