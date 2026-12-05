@@ -5,6 +5,13 @@ const fxp = @import("fxp.zig");
 
 const Fxr = fxp.Fxr;
 const reverse_bits = 10;
+const word_bits = 31;
+const word_mask: u32 = (1 << word_bits) - 1;
+/// Longest F in words at any level (large_words of ntru.zig).
+const large_words_max = 308;
+/// Words of the shifted f in subScaledConvolution: degree times the words of F above the shift,
+/// at most 16 * 40 at the levels that subtract without the NTT.
+const convolution_words_max = 1024;
 
 inline fn degree(logn: u32) usize {
     return @as(usize, 1) << @intCast(logn);
@@ -239,11 +246,59 @@ pub fn subScaled(logn: u32, big_f: []u32, big_len: usize, f: []const u32, flen_f
     if (split.quotient >= big_len) return;
     const flen = @min(flen_full, big_len - split.quotient);
     const n = degree(logn);
+    if (subScaledConvolution(n, big_f, big_len, f, flen, k, split.quotient, split.remainder)) return;
     for (0..n) |i| {
         const kf: i32 = @bitCast(0 -% k[i]);
         zint.addScaledMulSmallRow(big_f[i..], big_len, f, flen, n, n - i, kf, split.quotient, split.remainder);
         zint.addScaledMulSmallRow(big_f, big_len, f[n - i ..], flen, n, i, 0 -% kf, split.quotient, split.remainder);
     }
+}
+
+/// F -= (k*f mod X^n+1) * 2^(31*sch + scl), as subScaled, when n times every |k| stays below 2^31:
+/// each word of the product is then summed exactly in 64 bits, and carried once per coefficient
+/// of F instead of once per coefficient of k. False, and F untouched, otherwise (k is large in the
+/// first rounds of a reduction, where subtracting row by row is faster than splitting k).
+fn subScaledConvolution(n: usize, big_f: []u32, big_len: usize, f: []const u32, flen: usize, k: []const u32, sch: u32, scl: u32) bool {
+    std.debug.assert(flen > 0 and sch < big_len and scl < word_bits);
+    const words = big_len - sch;
+    if (n * words > convolution_words_max) return false;
+    var k_max: u64 = 0;
+    for (k[0..n]) |x| k_max = @max(k_max, @abs(@as(i64, @as(i32, @bitCast(x)))));
+    if (k_max * n >= (1 << word_bits)) return false;
+    // f shifted left by scl bits, sign-extended to `words` words; column j at shifted[j * words ..].
+    var shifted_storage: [convolution_words_max]i32 = undefined;
+    const shifted = shifted_storage[0 .. n * words];
+    const back_shift: u5 = @intCast(word_bits - scl);
+    for (0..n) |j| {
+        const ysign = (0 -% (f[(flen - 1) * n + j] >> 30)) >> 1;
+        var carried: u32 = 0;
+        for (shifted[j * words ..][0..words], 0..) |*word, w| {
+            const wy = if (w < flen) f[w * n + j] else ysign;
+            word.* = @bitCast(((wy << @intCast(scl)) & word_mask) | carried);
+            carried = wy >> back_shift;
+        }
+    }
+    std.debug.assert(words <= large_words_max);
+    var sums_storage: [large_words_max]i64 = undefined;
+    const sums = sums_storage[0..words];
+    for (0..n) |t| {
+        @memset(sums, 0);
+        for (0..n) |i| {
+            const factor: i64 = @as(i32, @bitCast(k[i]));
+            const wraps = i > t;
+            const column = shifted[(if (wraps) n + t - i else t - i) * words ..][0..words];
+            const signed_factor = if (wraps) factor else -factor;
+            for (sums, column) |*sum, word| sum.* += signed_factor * @as(i64, word);
+        }
+        var carry: i64 = 0;
+        for (sums, 0..) |sum, w| {
+            const target = &big_f[(sch + w) * n + t];
+            const z = sum + target.* + carry;
+            target.* = @as(u32, @truncate(@as(u64, @bitCast(z)))) & word_mask;
+            carry = z >> word_bits;
+        }
+    }
+    return true;
 }
 
 pub fn subScaledNtt(logn: u32, big_f: []u32, big_len: usize, f: []const u32, flen: usize, k: []const u32, sc: u32, tmp: []u32) void {
