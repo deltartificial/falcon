@@ -27,6 +27,7 @@ on:
       - bindings/ruby/fndsa.gemspec
       - bindings/rust/**/Cargo.toml
       - bindings/rust/falcon-sys/build.rs
+      - bindings/swift/Package.swift
       - bindings/java/falcon/src/main/c/**
   workflow_dispatch:
 
@@ -113,7 +114,8 @@ jobs:
           path: dist/
           if-no-files-found: error
 
-  # The Swift XCFramework: lipo of the macOS static libraries.
+  # The Swift XCFramework: the static libraries for macOS, iOS and the iOS simulator (lipo of the
+  # macOS ones and of the simulator ones), all cross-compiled by Zig without the Apple SDKs.
   swift:
     runs-on: macos-15
     timeout-minutes: 20
@@ -137,7 +139,8 @@ jobs:
           path: dist/
           if-no-files-found: error
 
-  # SHA256SUMS, then every archive checked: entries, machines of the libraries, macOS 11.0.
+  # SHA256SUMS, then every archive checked: entries, machines of the libraries, macOS 11.0, and in
+  # the XCFramework the platform (macOS, iOS, iOS simulator) and minimum version of every object.
   verify:
     needs: [packages, swift]
     runs-on: ubuntu-latest

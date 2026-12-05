@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # The local gate before tagging a release: versions agree, the tree is clean, scripts/check is
 # green, and every release package builds on this machine (natives cross-compiled by Zig for every
-# platform, the Swift XCFramework where lipo exists) into a temporary directory, whose archives and
-# SHA256SUMS scripts/package verify checks. The packages of this machine's platform are then
-# installed by tests/install/run --release, each running its consumer.
+# platform, the Swift XCFramework of macOS and iOS where lipo exists) into a temporary directory,
+# whose archives and SHA256SUMS scripts/package verify checks. The packages of this machine's
+# platform are then installed by tests/install/run --release, each running its consumer.
 #
 # Usage: scripts/release-check [--keep DIR]
 #   --keep DIR  build the packages into DIR and keep them (default: a temporary directory)
