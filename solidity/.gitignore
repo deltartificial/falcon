@@ -2,3 +2,7 @@ out/
 cache/
 .zig-cache/
 test/oracle/zig-out/
+out-legacy/
+cache-legacy/
+broadcast/
+script/__pycache__/

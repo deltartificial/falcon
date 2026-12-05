@@ -23,7 +23,7 @@ jobs:
   # library, threads included), exports, zig fmt, versions, the DST sweep, the Rust, Go, Python
   # and Node (wasm) bindings (each required under CI), the vectors regenerated from fn-dsa and,
   # on Linux, the Lean model of verification in formal/ run on the vectors and the Solidity
-  # verifier in solidity/ (forge tests against the Zig verifier).
+  # verifiers in solidity/ (forge tests against the Zig verifier, gas snapshots, generated code).
   # Rosetta (x86_64-macos) runs only where installed; on ubuntu-latest native is x86_64-linux.
   unix:
     name: scripts/check (${{ matrix.os }})

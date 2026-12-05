@@ -1,0 +1,10 @@
+{
+  "decode and hash the key": "319733",
+  "decode s2": "127032",
+  "distances 2 and 1, product, inverse 1 and 2": "123740",
+  "forward NTT, distances n/2 to 4": "67987",
+  "hash to point": "360923",
+  "inverse NTT, distances 4 to n/2": "71588",
+  "mu": "45532",
+  "norm": "51457"
+}

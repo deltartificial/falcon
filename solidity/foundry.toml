@@ -8,15 +8,49 @@ solc_version = "0.8.34"
 evm_version = "cancun"
 optimizer = true
 optimizer_runs = 1000000
-via_ir = false
-# test/oracle (the Zig verifier) runs through ffi; the tests read ../vectors.
+via_ir = true
+# test/oracle (the Zig verifier) runs through ffi; the tests read test/fixtures, the deploy script
+# ../vectors.
 ffi = true
-fs_permissions = [{ access = "read", path = "../vectors" }]
-gas_limit = 1000000000
+fs_permissions = [{ access = "read", path = "../vectors" }, { access = "read", path = "test/fixtures" }]
+gas_limit = 100000000000
 
-# The legacy optimizer's common subexpression pass is superlinear on the unrolled Keccak, whose
-# assembly is already scheduled for the stack.
+# The IR pipeline with only the Yul optimizer's cleanup steps: with its default sequence, solc
+# 0.8.34 had not finished after 20 minutes and 24 GB on the unrolled Keccak, whose assembly is
+# already scheduled for the stack. About 10 % less gas than the legacy pipeline (README.md).
 [profile.default.optimizer_details]
+yul = true
+
+[profile.default.optimizer_details.yulDetails]
+optimizerSteps = ":fDnTOcmu"
+
+[fuzz]
+runs = 256
+seed = "0x5eed"
+
+# Every handler call runs the Zig oracle (ffi) and a dozen verifications.
+[invariant]
+runs = 16
+depth = 16
+
+[fmt]
+line_length = 120
+# Written by script/keccak_yul.py and script/ntt_tables.py, and checked against them instead.
+ignore = ["src/Shake256.sol", "src/NTTTables.sol"]
+
+[lint]
+lint_on_build = false
+
+# The legacy pipeline, for comparison (`FOUNDRY_PROFILE=legacy forge test --match-path
+# test/Gas.t.sol`, figures in snapshots/legacy); its common subexpression pass is superlinear on
+# the unrolled Keccak.
+[profile.legacy]
+via_ir = false
+out = "out-legacy"
+cache_path = "cache-legacy"
+snapshots = "snapshots/legacy"
+
+[profile.legacy.optimizer_details]
 peephole = true
 inliner = true
 jumpdestRemover = true
@@ -26,14 +60,5 @@ cse = false
 constantOptimizer = false
 yul = false
 
-[fuzz]
-runs = 256
-seed = "0x5eed"
-
-[fmt]
-line_length = 120
-# Written by tools/generate.py, and checked against it instead.
-ignore = ["src/Shake256.sol", "src/FalconTables.sol"]
-
-[lint]
-lint_on_build = false
+[profile.legacy.optimizer_details.yulDetails]
+optimizerSteps = ":"
