@@ -9,7 +9,15 @@ For each machine, its latest result (by the date of its .machine.json):
 
 and docs/charts/README.md, which shows them with the machine description.
 
+With --compare, the same for bench/compare/results (docs/COMPARE.md), into docs/charts/compare:
+
+    docs/charts/compare/<machine>/<op>.svg   keygen, sign, verify: every implementation compared
+    docs/charts/compare/README.md            the charts and the table of medians and ratios
+
+and the table between the markers of docs/COMPARE.md (--doc, "" to leave it alone).
+
     bench/charts [--results bench/results] [--out docs/charts]
+    bench/charts --compare [--results bench/compare/results] [--out docs/charts/compare] [--doc docs/COMPARE.md]
 """
 
 import argparse
@@ -49,6 +57,7 @@ STYLE = """
   .axis { stroke: #b3b3b3; stroke-width: 1; }
   .bar { fill: #257de0; }
   .bar.reference { fill: #6a4ce2; }
+  .break { stroke: #ffffff; stroke-width: 3; }
   @media (prefers-color-scheme: dark) {
     .surface { fill: #191919; }
     .title, .panel, .name { fill: #efefef; }
@@ -57,6 +66,7 @@ STYLE = """
     .axis { stroke: #555555; }
     .bar { fill: #338ced; }
     .bar.reference { fill: #9887ef; }
+    .break { stroke: #191919; }
   }
 </style>
 """
@@ -108,9 +118,12 @@ def svg_document(height, body, title):
             f'<rect class="surface" width="{WIDTH}" height="{height}" rx="6"/>\n{body}</svg>\n')
 
 
-def panels(title, subtitle, groups, unit_name, scale, reference=()):
-    """Horizontal bar panels side by side, one per (heading, [(label, key, value_ns)]), sharing one axis."""
-    values = [value / scale for _, rows in groups for _, _, value in rows]
+def panels(title, subtitle, groups, unit_name, scale, reference=(), outliers=()):
+    """Horizontal bar panels side by side, one per (heading, [(label, key, value_ns)]), sharing one axis.
+
+    The axis ignores the rows whose key is in outliers; one that is longer is cut at the end of the
+    axis, marked with a break, and labelled with its value."""
+    values = [value / scale for _, rows in groups for _, key, value in rows if key not in outliers]
     step = nice_step(max(values))
     axis_max = step * math.ceil(max(values) / step)
     count = max(len(rows) for _, rows in groups)
@@ -136,6 +149,8 @@ def panels(title, subtitle, groups, unit_name, scale, reference=()):
         for row, (label, key, value) in enumerate(rows):
             y = TOP + row * ROW + (ROW - BAR) / 2
             length = max(panel_width * (value / scale) / axis_max, 1.0)
+            cut = length > panel_width
+            length = min(length, panel_width)
             css = "bar reference" if key in reference else "bar"
             # Square at the baseline, 4px rounded at the data end.
             path = (f"M{left:.1f},{y:.1f} h{length - 4:.1f} a4,4 0 0 1 4,4 v{BAR - 8} a4,4 0 0 1 -4,4 "
@@ -145,6 +160,10 @@ def panels(title, subtitle, groups, unit_name, scale, reference=()):
                          f"{escape(unit_name)}</title></path>")
             parts.append(f'<text class="name" x="{left - 8}" y="{y + BAR - 4}" text-anchor="end">'
                          f"{escape(label)}</text>")
+            if cut:
+                for offset in (-14, -8):
+                    parts.append(f'<line class="break" x1="{left + length + offset:.1f}" y1="{y + BAR + 2:.1f}" '
+                                 f'x2="{left + length + offset + 5:.1f}" y2="{y - 2:.1f}"/>')
             parts.append(f'<text class="value" x="{left + length + 6:.1f}" y="{y + BAR - 4}">'
                          f"{number(value / scale)}</text>")
     return svg_document(height, "\n".join(parts) + "\n", title)
@@ -188,6 +207,100 @@ def wasm_chart(description, lines):
                   "times the C ABI", 1.0)
 
 
+COMPARE_ORDER = ["zig", "zig-unhardened", "fn-dsa", "falcon-ref-tree", "falcon-ref", "pqclean-aarch64", "pqclean-avx2",
+                 "pqclean-padded-aarch64", "pqclean-padded-avx2", "liboqs", "liboqs-padded", "pqclean-clean",
+                 "pqclean-padded-clean"]
+COMPARE_LABELS = {
+    "zig": "This library", "zig-unhardened": "This library, unhardened", "fn-dsa": "fn-dsa (Rust)",
+    "falcon-ref-tree": "Reference, tree", "falcon-ref": "Reference, dyn", "pqclean-aarch64": "PQClean aarch64",
+    "pqclean-avx2": "PQClean avx2", "pqclean-padded-aarch64": "PQClean padded aarch64",
+    "pqclean-padded-avx2": "PQClean padded avx2", "liboqs": "liboqs", "liboqs-padded": "liboqs padded",
+    "pqclean-clean": "PQClean clean", "pqclean-padded-clean": "PQClean padded clean",
+}
+# Emulated floating point: kept out of the axis so that the others stay readable.
+COMPARE_OUTLIERS = {"pqclean-clean", "pqclean-padded-clean"}
+COMPARE_OPS = {"keygen": "Key generation", "sign": "Signing", "verify": "Verification"}
+
+
+def compare_chart(description, lines, op):
+    table = by_key(lines)
+    groups = []
+    for logn in (9, 10):
+        rows = [(COMPARE_LABELS.get(name, name), name, table[(name, op, logn)]["median_ns"])
+                for name in COMPARE_ORDER if (name, op, logn) in table]
+        if rows:
+            groups.append((f"FN-DSA-{1 << logn} / Falcon-{1 << logn}", rows))
+    if not groups:
+        return None
+    unit_name, scale = unit_for([value for _, rows in groups for name, _, value in rows
+                                 if name not in COMPARE_OUTLIERS])
+    subtitle = (f"{description['cpu']}, {description['os']}: median {unit_name} per operation, one thread, "
+                f"lower is better; a break marks a bar cut at the axis")
+    return panels(f"{COMPARE_OPS[op]}, Falcon implementations", subtitle, groups, f"{unit_name} per operation", scale,
+                  reference={"zig", "zig-unhardened"}, outliers=COMPARE_OUTLIERS)
+
+
+def compare_table(lines):
+    """Median µs per operation and the ratio to this library (the zig row): above 1 is slower than it."""
+    table = by_key(lines)
+    names = [name for name in COMPARE_ORDER if any(key[0] == name for key in table)]
+    columns = [(op, logn) for op in COMPARE_OPS for logn in (9, 10)]
+    rows = ["| Implementation | " + " | ".join(f"{op} {1 << logn}" for op, logn in columns) + " |",
+            "| --- |" + " ---: |" * len(columns)]
+    for name in names:
+        cells = []
+        for op, logn in columns:
+            line, ours = table.get((name, op, logn)), table.get(("zig", op, logn))
+            if line is None:
+                cells.append("")
+            elif ours is None or name == "zig":
+                cells.append(number(line["median_ns"] / 1e3))
+            else:
+                cells.append(f"{number(line['median_ns'] / 1e3)} ({line['median_ns'] / ours['median_ns']:.2f}×)")
+        rows.append(f"| {COMPARE_LABELS.get(name, name)} (`{name}`) | " + " | ".join(cells) + " |")
+    return "\n".join(rows)
+
+
+def describe_compare(description):
+    implementations = "\n".join(f"- {name}: {value}" for name, value in description["implementations"].items())
+    return describe(description) + "\n\nImplementations:\n\n" + implementations
+
+
+def write_compare(arguments):
+    out = Path(arguments.out or ROOT / "docs" / "charts" / "compare")
+    machines = latest(Path(arguments.results or ROOT / "bench" / "compare" / "results"))
+    if not machines:
+        raise SystemExit("bench/charts: no comparison results")
+    readme = ["# Comparison charts", "",
+              "Written by `bench/charts --compare` from the latest result of each machine in",
+              "`bench/compare/results`, measured by `bench/compare/run` as [COMPARE.md](../../COMPARE.md) describes.",
+              "Median time per operation on one thread, lower is better, linear axes from zero. PQClean clean",
+              "(emulated floating point) is left out of the axis and its bars are cut.", ""]
+    tables = []
+    for machine, (description, lines) in sorted(machines.items()):
+        directory = out / machine
+        directory.mkdir(parents=True, exist_ok=True)
+        readme += [f"## {machine}", "", describe_compare(description), ""]
+        for op in COMPARE_OPS:
+            chart = compare_chart(description, lines, op)
+            if chart:
+                (directory / f"{op}.svg").write_text(chart)
+                readme += [f"![{COMPARE_OPS[op]}]({machine}/{op}.svg)", ""]
+        table = compare_table(lines)
+        readme += ["Median µs per operation (ratio to this library):", "", table, ""]
+        tables += [f"### {machine}", "", describe(description), "", table, ""]
+    (out / "README.md").write_text("\n".join(readme))
+    if arguments.doc:
+        document = Path(arguments.doc)
+        text = document.read_text()
+        begin, end = "<!-- compare-table:begin -->", "<!-- compare-table:end -->"
+        if begin not in text or end not in text:
+            raise SystemExit(f"bench/charts: {document} has no {begin} ... {end}")
+        head, rest = text.split(begin, 1)
+        document.write_text(head + begin + "\n\n" + "\n".join(tables) + "\n" + end + rest.split(end, 1)[1])
+    print(f"bench/charts: {len(machines)} machines in {out}")
+
+
 def describe(description):
     cores = description["cores"]
     core_text = f"{cores['logical']} logical"
@@ -219,9 +332,17 @@ def table_markdown(lines):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--results", default=str(ROOT / "bench" / "results"))
-    parser.add_argument("--out", default=str(ROOT / "docs" / "charts"))
+    parser.add_argument("--compare", action="store_true", help="the comparison of docs/COMPARE.md")
+    parser.add_argument("--results", help="default bench/results, or bench/compare/results with --compare")
+    parser.add_argument("--out", help="default docs/charts, or docs/charts/compare with --compare")
+    parser.add_argument("--doc", default=str(ROOT / "docs" / "COMPARE.md"),
+                        help='--compare: the document whose table to rewrite, "" for none')
     arguments = parser.parse_args()
+    if arguments.compare:
+        write_compare(arguments)
+        return
+    arguments.results = arguments.results or str(ROOT / "bench" / "results")
+    arguments.out = arguments.out or str(ROOT / "docs" / "charts")
     out = Path(arguments.out)
     machines = latest(Path(arguments.results))
     if not machines:

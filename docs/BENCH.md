@@ -3,7 +3,8 @@
 One harness per language under `bench/<language>/`, all following the contract below, so that the
 same work is timed the same way through the Zig API, the C ABI and every binding. `bench/run`
 builds and runs them and writes the results; `bench/charts` draws them
-([charts/README.md](charts/README.md)).
+([charts/README.md](charts/README.md)). The comparison with other Falcon implementations, timed the
+same way, is in [COMPARE.md](COMPARE.md).
 
 ```sh
 bench/run                                  # build, run each harness once, write bench/results

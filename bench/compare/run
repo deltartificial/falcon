@@ -1,0 +1,385 @@
+#!/usr/bin/env python3
+"""Comparison with other Falcon / FN-DSA implementations (docs/COMPARE.md).
+
+Fetches each pinned implementation into bench/build/compare/src (ignored by git, never committed),
+builds it with its driver under bench/compare/<lib>, builds this library and its Zig harnesses as
+bench/run does, then runs everything and writes bench/compare/results/<machine>/<commit>.jsonl and
+<commit>.machine.json.
+
+    bench/compare/run                       fetch, build and run everything
+    bench/compare/run --copies 5            noisy machine: fastest of 5 copies of each line
+    bench/compare/run --only zig,fn-dsa --no-build
+"""
+
+import argparse
+import hashlib
+import importlib.util
+import json
+import os
+import platform
+import shutil
+import subprocess
+import sys
+import time
+import urllib.request
+import zipfile
+from importlib.machinery import SourceFileLoader
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent.parent
+COMPARE = ROOT / "bench" / "compare"
+BUILD = ROOT / "bench" / "build" / "compare"
+SOURCES = BUILD / "src"
+BIN = BUILD / "bin"
+OPS = ("keygen", "sign", "verify")
+
+# Pinned versions. Git sources are fetched at their commit, archives are checked against their hash.
+PQCLEAN = {"url": "https://github.com/PQClean/PQClean", "commit": "0586a824fc0d49df0b6b6e9179d8d15d06d0974f"}
+LIBOQS = {"url": "https://github.com/open-quantum-safe/liboqs", "tag": "0.16.0",
+          "commit": "5a1a854b0dc9f2141bdc771c555ee60c37950183"}
+FALCON_REF = {"url": "https://falcon-sign.info/Falcon-impl-20211101.zip", "directory": "Falcon-impl-20211101",
+              "sha256": "d9f982bd825b9903b57b686d6d26018dac173a1dff09f224cc39302f9d85a595"}
+FN_DSA = "0.4.0"  # bench/compare/fn-dsa/Cargo.toml and Cargo.lock
+
+ARCH = platform.machine().lower()
+X86_64 = ARCH in ("x86_64", "amd64")
+AARCH64 = ARCH in ("arm64", "aarch64")
+LINUX = sys.platform.startswith("linux")
+
+
+def load_bench_run():
+    sys.dont_write_bytecode = True
+    loader = SourceFileLoader("bench_run", str(ROOT / "bench" / "run"))
+    spec = importlib.util.spec_from_loader("bench_run", loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+bench = load_bench_run()
+log = bench.log
+sh = bench.sh
+
+
+def native_flags():
+    return ["-march=native"] if X86_64 else ["-mcpu=native"]
+
+
+def has_avx2():
+    if not X86_64:
+        return False
+    if LINUX:
+        return " avx2" in Path("/proc/cpuinfo").read_text()
+    return "AVX2" in bench.capture(["sysctl", "-n", "machdep.cpu.leaf7_features"])
+
+
+def pqclean_variant():
+    """The optimized PQClean implementation for this CPU, or None."""
+    if AARCH64:
+        return "aarch64"
+    return "avx2" if has_avx2() else None
+
+
+# Fetching.
+
+
+def git_fetch(directory, url, commit, sparse=None):
+    if directory.exists() and bench.capture(["git", "-C", str(directory), "rev-parse", "HEAD"]) == commit:
+        return
+    shutil.rmtree(directory, ignore_errors=True)
+    sh(["git", "init", "-q", directory])
+    sh(["git", "-C", directory, "remote", "add", "origin", url])
+    if sparse:
+        sh(["git", "-C", directory, "sparse-checkout", "set", "--no-cone"] + sparse)
+    sh(["git", "-C", directory, "fetch", "-q", "--depth", "1", "--filter=blob:none", "origin", commit])
+    sh(["git", "-C", directory, "checkout", "-q", "FETCH_HEAD"])
+    if bench.capture(["git", "-C", str(directory), "rev-parse", "HEAD"]) != commit:
+        raise RuntimeError(f"{url}: not at {commit}")
+
+
+def fetch_archive(directory, source):
+    if (directory / source["directory"]).exists():
+        return
+    shutil.rmtree(directory, ignore_errors=True)
+    directory.mkdir(parents=True)
+    archive = directory / Path(source["url"]).name
+    log(f"fetch {source['url']}")
+    with urllib.request.urlopen(source["url"], timeout=120) as response:
+        archive.write_bytes(response.read())
+    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+    if digest != source["sha256"]:
+        raise RuntimeError(f"{source['url']}: sha256 {digest}, expected {source['sha256']}")
+    with zipfile.ZipFile(archive) as bundle:
+        for member in bundle.namelist():
+            target = (directory / member).resolve()
+            if not str(target).startswith(str(directory.resolve()) + os.sep):
+                raise RuntimeError(f"{archive}: unsafe path {member}")
+        bundle.extractall(directory)
+
+
+# Building. Third-party sources compile with -w; the drivers with -Werror.
+
+
+def compile_driver(source, output, defines, includes, libraries, standard="c99"):
+    BIN.mkdir(parents=True, exist_ok=True)
+    compiler = bench.c_compiler()
+    objects = []
+    driver_object = BIN / f"{output}.driver.o"
+    sh(compiler + ["-O3", f"-std={standard}", "-Wall", "-Wextra", "-Werror"] + native_flags() + defines +
+       [f"-I{path}" for path in includes] + ["-c", source, "-o", driver_object])
+    objects.append(driver_object)
+    for library_source in libraries:
+        objects.append(library_source)
+    extra = ["-lm", "-lpthread"] if LINUX else []
+    sh(compiler + ["-O3", "-w"] + native_flags() + defines + [f"-I{path}" for path in includes] + objects +
+       ["-o", BIN / output] + extra)
+
+
+def build_pqclean(variant, padded):
+    git_fetch(SOURCES / "pqclean", PQCLEAN["url"], PQCLEAN["commit"], ["/crypto_sign/falcon-*", "/common"])
+    base = SOURCES / "pqclean"
+    scheme = "falcon-padded-" if padded else "falcon-"
+    prefix = "PQCLEAN_FALCONPADDED" if padded else "PQCLEAN_FALCON"
+    name = f"pqclean-{'padded-' if padded else ''}{variant}"
+    sources = []
+    for degree in ("512", "1024"):
+        sources += sorted((base / "crypto_sign" / f"{scheme}{degree}" / variant).glob("*.c"))
+    sources.append(base / "common" / "fips202.c")
+    defines = [f'-DNAME="{name}"', f"-DPQ512={prefix}512_{variant.upper()}",
+               f"-DPQ1024={prefix}1024_{variant.upper()}"]
+    compile_driver(COMPARE / "pqclean" / "bench.c", name, defines, [base / "common"], sources)
+
+
+def build_liboqs():
+    cmake = bench.tool("cmake")
+    if cmake is None:
+        raise RuntimeError("cmake not found")
+    source = SOURCES / "liboqs"
+    git_fetch(source, LIBOQS["url"], LIBOQS["commit"])
+    build, install = BUILD / "liboqs-build", BUILD / "liboqs-install"
+    generator = ["-G", "Ninja"] if bench.tool("ninja") else []
+    sh([cmake, "-S", source, "-B", build] + generator + [
+        "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS=OFF", "-DOQS_BUILD_ONLY_LIB=ON",
+        "-DOQS_USE_OPENSSL=OFF", "-DOQS_DIST_BUILD=OFF", "-DOQS_OPT_TARGET=auto",
+        "-DOQS_MINIMAL_BUILD=SIG_falcon_512;SIG_falcon_1024;SIG_falcon_padded_512;SIG_falcon_padded_1024",
+        f"-DCMAKE_INSTALL_PREFIX={install}"])
+    sh([cmake, "--build", build, "--parallel"])
+    sh([cmake, "--install", build])
+    library = install / "lib" / "liboqs.a"
+    if not library.exists():
+        library = install / "lib64" / "liboqs.a"
+    for padded in (False, True):
+        compile_driver(COMPARE / "liboqs" / "bench.c", "liboqs-padded" if padded else "liboqs",
+                       ["-DPADDED"] if padded else [], [install / "include"], [library], standard="c11")
+
+
+def build_falcon_ref():
+    fetch_archive(SOURCES / "falcon-ref", FALCON_REF)
+    base = SOURCES / "falcon-ref" / FALCON_REF["directory"]
+    sources = [path for path in sorted(base.glob("*.c")) if path.name not in ("test_falcon.c", "speed.c")]
+    # On x86_64 the reference code uses AVX2 and FMA only when asked (config.h).
+    extra = ["-DFALCON_AVX2=1", "-DFALCON_FMA=1"] if has_avx2() else []
+    for tree in (False, True):
+        compile_driver(COMPARE / "falcon-ref" / "bench.c", "falcon-ref-tree" if tree else "falcon-ref",
+                       extra + (["-DTREE"] if tree else []), [base], sources)
+
+
+def build_fn_dsa():
+    flags = (os.environ.get("RUSTFLAGS", "") + " -C target-cpu=native").strip()
+    sh(["cargo", "build", "--release", "--locked", "--target-dir", BUILD / "fn-dsa"], cwd=COMPARE / "fn-dsa",
+       env={"RUSTC_WRAPPER": "", "RUSTFLAGS": flags})
+
+
+BUILDERS = {
+    "fn-dsa": build_fn_dsa,
+    "falcon-ref": build_falcon_ref,
+    "pqclean-clean": lambda: build_pqclean("clean", False),
+    "pqclean-padded-clean": lambda: build_pqclean("clean", True),
+    "pqclean-opt": lambda: build_pqclean(pqclean_variant(), False),
+    "pqclean-padded-opt": lambda: build_pqclean(pqclean_variant(), True),
+    "liboqs": build_liboqs,
+}
+
+# Key: the --only name. build: a BUILDERS entry (falcon-ref and liboqs build both of their rows).
+# name: the lang of its lines, when it differs from the key.
+IMPLEMENTATIONS = {
+    "zig": {"tools": [], "build": None, "command": lambda: [ROOT / "zig-out" / "bin" / "bench-zig"]},
+    "zig-unhardened": {"tools": [], "build": None,
+                       "command": lambda: [ROOT / "zig-out" / "bin" / "bench-zig-unhardened"]},
+    "fn-dsa": {"tools": ["cargo"], "build": "fn-dsa",
+               "command": lambda: [BUILD / "fn-dsa" / "release" / "compare-fn-dsa"]},
+    "falcon-ref": {"tools": [], "build": "falcon-ref", "command": lambda: [BIN / "falcon-ref"]},
+    "falcon-ref-tree": {"tools": [], "build": "falcon-ref", "command": lambda: [BIN / "falcon-ref-tree"]},
+    "pqclean-clean": {"tools": ["git"], "build": "pqclean-clean", "command": lambda: [BIN / "pqclean-clean"]},
+    "pqclean-padded-clean": {"tools": ["git"], "build": "pqclean-padded-clean",
+                             "command": lambda: [BIN / "pqclean-padded-clean"]},
+    "pqclean-opt": {"tools": ["git"], "build": "pqclean-opt", "name": lambda: f"pqclean-{pqclean_variant()}",
+                    "command": lambda: [BIN / f"pqclean-{pqclean_variant()}"]},
+    "pqclean-padded-opt": {"tools": ["git"], "build": "pqclean-padded-opt",
+                           "name": lambda: f"pqclean-padded-{pqclean_variant()}",
+                           "command": lambda: [BIN / f"pqclean-padded-{pqclean_variant()}"]},
+    "liboqs": {"tools": ["git", "cmake"], "build": "liboqs", "command": lambda: [BIN / "liboqs"]},
+    "liboqs-padded": {"tools": ["git", "cmake"], "build": "liboqs", "command": lambda: [BIN / "liboqs-padded"]},
+}
+
+# Implementations that must agree on the reference signature (same scheme, encoding and randomness
+# handling): this library and fn-dsa are byte-identical; PQClean and liboqs share their code.
+SAME_SIGNATURES = [
+    {"zig", "zig-unhardened", "fn-dsa"},
+    {"pqclean-clean", "pqclean-aarch64", "pqclean-avx2", "liboqs"},
+    {"pqclean-padded-clean", "pqclean-padded-aarch64", "pqclean-padded-avx2", "liboqs-padded"},
+    {"falcon-ref", "falcon-ref-tree"},
+]
+
+
+def output_name(key):
+    name = IMPLEMENTATIONS[key].get("name")
+    return name() if name else key
+
+
+def available(key):
+    if key in ("pqclean-opt", "pqclean-padded-opt") and pqclean_variant() is None:
+        return "no optimized PQClean implementation for this CPU"
+    if os.name == "nt":
+        return "not on Windows"
+    missing = [needed for needed in IMPLEMENTATIONS[key]["tools"] if bench.tool(needed) is None]
+    return f"{', '.join(missing)} not found" if missing else None
+
+
+def build(keys, strict):
+    bench.build_library()
+    outcomes = {}
+    ready = []
+    for key in keys:
+        reason = available(key)
+        builder = IMPLEMENTATIONS[key]["build"]
+        if reason is None and builder is not None:
+            if builder not in outcomes:
+                try:
+                    BUILDERS[builder]()
+                    outcomes[builder] = None
+                except (subprocess.CalledProcessError, RuntimeError, OSError) as error:
+                    outcomes[builder] = f"build failed: {error}"
+            reason = outcomes[builder]
+        if reason is None:
+            ready.append(key)
+        elif strict and reason.startswith("build failed"):
+            sys.exit(f"bench/compare/run: {key}: {reason}")
+        else:
+            log(f"skip {key}: {reason}")
+    return ready
+
+
+def run_one(key, arguments):
+    command = [str(part) for part in IMPLEMENTATIONS[key]["command"]()]
+    command += ["--params", arguments.params, "--iterations", str(arguments.iterations), "--warmup",
+                str(arguments.warmup), "--threads", "1"]
+    if arguments.pin:
+        command = ["taskset", "-c", arguments.pin] + command
+    started = time.monotonic()
+    result = subprocess.run(command, capture_output=True, text=True, cwd=ROOT)
+    if result.returncode != 0:
+        sys.stderr.write(result.stderr)
+        raise RuntimeError(f"{key} exited with {result.returncode}")
+    name = output_name(key)
+    lines = []
+    for text in result.stdout.splitlines():
+        line = json.loads(text)
+        if line["lang"] != name:
+            raise RuntimeError(f"{key}: bad line {text}")
+        if line["op"] in OPS:
+            lines.append(line)
+    if len(lines) != len(OPS) * (1 if arguments.params != "all" else 2) and key != "zig-unhardened":
+        raise RuntimeError(f"{key}: {len(lines)} lines")
+    log(f"{name}: {len(lines)} lines in {time.monotonic() - started:.1f}s")
+    return lines
+
+
+def check_signatures(lines):
+    for logn in sorted({line["logn"] for line in lines}):
+        checks = {line["lang"]: line.get("check") for line in lines if line["op"] == "sign" and line["logn"] == logn}
+        for group in SAME_SIGNATURES:
+            found = {name: value for name, value in checks.items() if name in group}
+            if len(set(found.values())) > 1:
+                sys.exit(f"bench/compare/run: reference signatures differ at logn {logn}: {found}")
+
+
+def first_line(command):
+    return bench.first_line(command) if bench.tool(command[0]) or Path(str(command[0])).exists() else None
+
+
+def describe(arguments, load_before, load_after, keys):
+    description = bench.machine(arguments, load_before, load_after, [output_name(key) for key in keys])
+    versions = {name: description["versions"].get(name) for name in ("zig", "cc", "rustc")}
+    versions["cmake"] = (first_line(["cmake", "--version"]) or "").replace("cmake version ", "") or None
+    description["versions"] = {name: value for name, value in versions.items() if value}
+    description["implementations"] = {
+        "fn-dsa": f"crates.io fn-dsa {FN_DSA}, RUSTFLAGS -C target-cpu=native",
+        "pqclean": f"{PQCLEAN['url']} {PQCLEAN['commit']}",
+        "liboqs": f"{LIBOQS['url']} {LIBOQS['tag']} ({LIBOQS['commit']}), OQS_DIST_BUILD=OFF, OQS_OPT_TARGET=auto",
+        "falcon-ref": f"{FALCON_REF['url']} sha256 {FALCON_REF['sha256']}"
+                      + (", FALCON_AVX2 FALCON_FMA" if has_avx2() else ""),
+        "c_flags": " ".join(["-O3"] + native_flags()),
+    }
+    description["arguments"].pop("threads", None)
+    return description
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--params", default="all", choices=["512", "1024", "all"])
+    parser.add_argument("--iterations", type=int, default=30, help="timed samples per operation (default 30)")
+    parser.add_argument("--warmup", type=int, default=10, help="untimed samples first (default 10)")
+    parser.add_argument("--copies", type=int, default=1, help="run everything N times, keep the fastest copy")
+    parser.add_argument("--only", help=f"comma-separated implementations (default: all of {', '.join(IMPLEMENTATIONS)})")
+    parser.add_argument("--skip", help="comma-separated implementations to leave out")
+    parser.add_argument("--no-build", action="store_true", help="run what is already built")
+    parser.add_argument("--strict", action="store_true", help="fail when an implementation fails to build (CI)")
+    parser.add_argument("--pin", help="Linux: taskset -c CPUS for every run")
+    parser.add_argument("--machine", help="results directory name (default: from the CPU and OS)")
+    parser.add_argument("--out", default=str(COMPARE / "results"), help="results root (default bench/compare/results)")
+    parser.add_argument("--lock", default=os.path.join(os.environ.get("TMPDIR", "/tmp"), "falcon-bench.lock"))
+    arguments = parser.parse_args()
+    if arguments.iterations < 1 or arguments.copies < 1 or arguments.warmup < 0:
+        parser.error("--iterations and --copies are at least 1, --warmup at least 0")
+    arguments.machine = arguments.machine or bench.machine_slug()
+    arguments.threads = 1
+
+    keys = list(IMPLEMENTATIONS)
+    if arguments.only:
+        keys = [key for key in arguments.only.split(",") if key]
+        unknown = [key for key in keys if key not in IMPLEMENTATIONS]
+        if unknown:
+            sys.exit(f"bench/compare/run: unknown implementation {', '.join(unknown)}")
+    skip = set(arguments.skip.split(",")) if arguments.skip else set()
+    keys = [key for key in keys if key not in skip]
+    keys = [key for key in keys if available(key) is None] if arguments.no_build else build(keys, arguments.strict)
+    if not keys:
+        sys.exit("bench/compare/run: nothing to run")
+
+    with bench.Lock(arguments.lock):
+        load_before = bench.load_average()
+        copies = []
+        for copy in range(arguments.copies):
+            log(f"copy {copy + 1} of {arguments.copies}, load average {bench.load_average()}")
+            lines = []
+            for key in keys:
+                lines += run_one(key, arguments)
+            copies.append(lines)
+        load_after = bench.load_average()
+
+    lines = bench.fastest(copies)
+    check_signatures(lines)
+    out = Path(arguments.out) / arguments.machine
+    out.mkdir(parents=True, exist_ok=True)
+    name = bench.commit()
+    (out / f"{name}.jsonl").write_text("".join(json.dumps(line, separators=(",", ":")) + "\n" for line in lines))
+    description = describe(arguments, load_before, load_after, keys)
+    (out / f"{name}.machine.json").write_text(json.dumps(description, indent=2) + "\n")
+    log(f"wrote {out / name}.jsonl and .machine.json")
+    for line in lines:
+        print(json.dumps(line, separators=(",", ":")))
+
+
+if __name__ == "__main__":
+    main()
