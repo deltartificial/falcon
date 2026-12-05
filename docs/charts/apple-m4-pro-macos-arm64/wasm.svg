@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="284" viewBox="0 0 920 284" role="img" aria-label="WebAssembly (Node) over native">
+<title>WebAssembly (Node) over native</title>
+<style>
+  .surface { fill: #ffffff; }
+  .title { fill: #191919; font: 600 15px system-ui, -apple-system, Segoe UI, sans-serif; }
+  .subtitle, .tick, .value { fill: #666666; font: 12px system-ui, -apple-system, Segoe UI, sans-serif; }
+  .panel { fill: #191919; font: 600 13px system-ui, -apple-system, Segoe UI, sans-serif; }
+  .name { fill: #191919; font: 12px system-ui, -apple-system, Segoe UI, sans-serif; }
+  .grid { stroke: #e6e6e6; stroke-width: 1; }
+  .axis { stroke: #b3b3b3; stroke-width: 1; }
+  .bar { fill: #257de0; }
+  .bar.reference { fill: #6a4ce2; }
+  @media (prefers-color-scheme: dark) {
+    .surface { fill: #191919; }
+    .title, .panel, .name { fill: #efefef; }
+    .subtitle, .tick, .value { fill: #9c9c9c; }
+    .grid { stroke: #333333; }
+    .axis { stroke: #555555; }
+    .bar { fill: #338ced; }
+    .bar.reference { fill: #9887ef; }
+  }
+</style>
+<rect class="surface" width="920" height="284" rx="6"/>
+<text class="title" x="20" y="28">WebAssembly (Node) over native</text>
+<text class="subtitle" x="20" y="48">Apple M4 Pro, macOS 15.3: WebAssembly time over C ABI time, 1 = as fast as native (commit e4ce406fc93e)</text>
+<text class="panel" x="170.0" y="76">median, WebAssembly / C ABI</text>
+<line class="axis" x1="170.0" y1="84" x2="170.0" y2="240"/>
+<text class="tick" x="170.0" y="256" text-anchor="middle">0</text>
+<line class="grid" x1="396.7" y1="84" x2="396.7" y2="240"/>
+<text class="tick" x="396.7" y="256" text-anchor="middle">1.00</text>
+<line class="grid" x1="623.3" y1="84" x2="623.3" y2="240"/>
+<text class="tick" x="623.3" y="256" text-anchor="middle">2.00</text>
+<line class="grid" x1="850.0" y1="84" x2="850.0" y2="240"/>
+<text class="tick" x="850.0" y="256" text-anchor="middle">3.00</text>
+<text class="tick" x="510.0" y="274" text-anchor="middle">times the C ABI</text>
+<path class="bar" d="M170.0,89.0 h401.0 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-401.0 z"><title>keygen 512: 1.79 times the C ABI</title></path>
+<text class="name" x="162.0" y="101.0" text-anchor="end">keygen 512</text>
+<text class="value" x="581.0" y="101.0">1.79</text>
+<path class="bar" d="M170.0,115.0 h356.6 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-356.6 z"><title>keygen 1024: 1.59 times the C ABI</title></path>
+<text class="name" x="162.0" y="127.0" text-anchor="end">keygen 1024</text>
+<text class="value" x="536.6" y="127.0">1.59</text>
+<path class="bar" d="M170.0,141.0 h626.8 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-626.8 z"><title>sign 512: 2.78 times the C ABI</title></path>
+<text class="name" x="162.0" y="153.0" text-anchor="end">sign 512</text>
+<text class="value" x="806.8" y="153.0">2.78</text>
+<path class="bar" d="M170.0,167.0 h558.3 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-558.3 z"><title>sign 1024: 2.48 times the C ABI</title></path>
+<text class="name" x="162.0" y="179.0" text-anchor="end">sign 1024</text>
+<text class="value" x="738.3" y="179.0">2.48</text>
+<path class="bar" d="M170.0,193.0 h328.2 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-328.2 z"><title>verify 512: 1.47 times the C ABI</title></path>
+<text class="name" x="162.0" y="205.0" text-anchor="end">verify 512</text>
+<text class="value" x="508.2" y="205.0">1.47</text>
+<path class="bar" d="M170.0,219.0 h324.7 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-324.7 z"><title>verify 1024: 1.45 times the C ABI</title></path>
+<text class="name" x="162.0" y="231.0" text-anchor="end">verify 1024</text>
+<text class="value" x="504.7" y="231.0">1.45</text>
+</svg>
