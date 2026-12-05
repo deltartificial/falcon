@@ -8,9 +8,16 @@
 #include "keccak.h"
 
 /* std.crypto.secureZero, a byte loop over up to 122880 bytes, as one memset (scripts/cbmc,
- * --replace-calls): the same effect, without unwinding the loop. */
+ * --replace-calls): the same effect, without unwinding the loop. It records the last range wiped:
+ * the harnesses check that range is the whole object (reading the object back at a free index
+ * takes CBMC gigabytes on objects this large). */
+static const volatile uint8_t *wiped_pointer;
+static size_t wiped_length;
+
 void cbmc_secure_zero(cbmc_volatile_bytes bytes) {
     memset((void *)bytes.ptr, 0, bytes.len);
+    wiped_pointer = bytes.ptr;
+    wiped_length = bytes.len;
 }
 
 /* The verifying keys a run covers (scripts/cbmc runs each): KEY 512 or 1024, the key of that
@@ -18,6 +25,14 @@ void cbmc_secure_zero(cbmc_volatile_bytes bytes) {
  * position, so valid keys and keys with a coefficient of q or more (harness modq.c covers the
  * decoder on every body at smaller degrees); KEY 0, every other key (any length, any content),
  * all rejected before the body is read. */
+/* A misaligned pointer, into an object of its own: a pointer into the real storage at a symbolic
+ * offset would make every write through the storage a byte-level update at that offset, which CBMC
+ * cannot convert in reasonable memory. The C ABI rejects it before any access. */
+static uint8_t *misaligned(void) {
+    static uint64_t buffer[2];
+    return (uint8_t *)buffer + 1 + nondet_u8() % 7;
+}
+
 #ifndef KEY
 #define KEY 0
 #endif

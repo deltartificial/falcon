@@ -1,7 +1,7 @@
 /* The signing side of the C ABI for every argument: falcon_signing_key_decode,
  * falcon_signing_key_to_verifying_key, falcon_sign, falcon_signing_key_clear, then falcon_sign
- * again, on storage of any initial content that holds no decoded key. SigningKey.init (the decoding of the key itself),
- * the signing attempts and the final verification are left out (scripts/cbmc): decoding keeps
+ * again, on storage that holds no decoded key (any magic word but the decoded one). SigningKey.init (the
+ * decoding of the key itself), the signing attempts and the final verification are left out (scripts/cbmc): decoding keeps
  * whatever the storage held, so any key of any degree, and each attempt or check may succeed or
  * fail. The statuses are the documented ones, a rejected key and a clear leave storage that
  * signs nothing, and a failed signature leaves a zeroed buffer. */
@@ -10,15 +10,19 @@
 /* What the storage holds. */
 enum state { DECODED, EMPTY };
 
-bool cbmc_signing_key_decoded(const void *storage);
+/* Typed storage holding no key (formal/cbmc/entry.zig). */
+void *cbmc_signing_key_storage(void);
+bool cbmc_signing_key_storage_magic(uint64_t magic);
+uint64_t nondet_u64(void);
+size_t cbmc_signing_key_storage_size(void);
 
-static uint64_t *storage;
+static uint8_t *storage;
 
 static void *choose_storage(size_t *length) {
     void *pointer;
     switch (nondet_u8() % 3) {
     case 0: pointer = NULL; break;
-    case 1: pointer = (uint8_t *)storage + 1 + nondet_u8() % 7; break;
+    case 1: pointer = misaligned(); break;
     default: pointer = storage; break;
     }
     *length = nondet_size();
@@ -93,9 +97,9 @@ static void sign(enum state state) {
 }
 
 void harness(void) {
-    uint64_t storage_buffer[FALCON_DECODED_SIGNING_KEY_SIZE / 8 + 1]; /* any content */
-    storage = storage_buffer;
-    __CPROVER_assume(!cbmc_signing_key_decoded(storage));
+    storage = cbmc_signing_key_storage();
+    __CPROVER_assume(cbmc_signing_key_storage_magic(nondet_u64()));
+    wiped_pointer = NULL;
     uint8_t key_buffer[FALCON1024_SIGNING_KEY_SIZE + 1];
     const uint8_t *key;
     size_t key_len, storage_len;
@@ -116,9 +120,8 @@ void harness(void) {
                          "decode: a key or invalid signing key");
     }
     if (status == FALCON_ERROR_INVALID_SIGNING_KEY) {
-        size_t i = nondet_size();
-        __CPROVER_assume(i < FALCON_DECODED_SIGNING_KEY_SIZE);
-        __CPROVER_assert(((uint8_t *)storage)[i] == 0, "decode: a rejected key leaves the storage wiped");
+        __CPROVER_assert(wiped_pointer == storage && wiped_length == cbmc_signing_key_storage_size(),
+                         "decode: a rejected key leaves the storage wiped");
         state = EMPTY;
     }
     if (status == FALCON_OK) state = DECODED;
@@ -156,6 +159,8 @@ void harness(void) {
         __CPROVER_assert(status == FALCON_ERROR_BUFFER_LENGTH, "clear: short storage, buffer length");
     } else {
         __CPROVER_assert(status == FALCON_OK, "clear: cleared");
+        __CPROVER_assert(wiped_pointer == storage && wiped_length == cbmc_signing_key_storage_size(),
+                         "clear: the storage is wiped");
         state = EMPTY;
     }
     sign(state);

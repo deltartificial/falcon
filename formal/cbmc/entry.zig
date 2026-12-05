@@ -134,8 +134,44 @@ export fn cbmc_compute_mu(
     return true;
 }
 
-/// Whether caller storage holds a decoded signing key, as the C ABI tells (src/ffi.zig).
-export fn cbmc_signing_key_decoded(storage: *const anyopaque) bool {
-    const decoded: *const ffi.DecodedSigningKey = @ptrCast(@alignCast(storage));
-    return decoded.magic == ffi.signing_key_magic;
+// Caller storage typed as the C ABI uses it, zero to begin with; the harnesses set the magic word,
+// the only part the C ABI reads before writing, to any value but the one of a decoded key. CBMC
+// handles a write of a whole key into typed storage field by field; into storage typed as bytes,
+// every write is a byte-level update of the whole array, and making a whole object free
+// (__CPROVER_havoc_object) takes gigabytes for objects this large.
+var verifying_key_storage: ffi.DecodedVerifyingKey = std.mem.zeroes(ffi.DecodedVerifyingKey);
+var signing_key_storage: ffi.DecodedSigningKey = std.mem.zeroes(ffi.DecodedSigningKey);
+var keygen_scratch: falcon.KeygenScratch = std.mem.zeroes(falcon.KeygenScratch);
+
+export fn cbmc_verifying_key_storage() *anyopaque {
+    return &verifying_key_storage;
+}
+
+export fn cbmc_signing_key_storage() *anyopaque {
+    return &signing_key_storage;
+}
+
+/// The bytes of a decoded signing key, at most falcon_decoded_signing_key_size.
+export fn cbmc_signing_key_storage_size() usize {
+    return @sizeOf(ffi.DecodedSigningKey);
+}
+
+export fn cbmc_keygen_scratch() *anyopaque {
+    return &keygen_scratch;
+}
+
+/// Sets the magic word of the verifying key storage; false, with nothing set, for the word of a
+/// decoded key.
+export fn cbmc_verifying_key_storage_magic(magic: u64) bool {
+    if (magic == ffi.verifying_key_magic) return false;
+    verifying_key_storage.magic = magic;
+    return true;
+}
+
+/// Sets the magic word of the signing key storage; false, with nothing set, for the word of a
+/// decoded key.
+export fn cbmc_signing_key_storage_magic(magic: u64) bool {
+    if (magic == ffi.signing_key_magic) return false;
+    signing_key_storage.magic = magic;
+    return true;
 }

@@ -7,9 +7,10 @@ It complements the Lean model of `formal/` (a specification checked on vectors, 
 the encodings) by looking at the code that ships, with every input of a given size at once.
 
 ```sh
-scripts/cbmc                         # every harness at the bounds below
+scripts/cbmc                         # every harness at the bounds below, a few minutes
 scripts/cbmc mu abi                  # some groups: compressed, modq, mu, abi
-CBMC_ONLY='key 512' scripts/cbmc abi # only the runs whose name matches
+CBMC_ONLY='keygen' scripts/cbmc abi  # only the runs whose name matches
+CBMC_FULL=1 scripts/cbmc abi         # add the C ABI runs on keys of the standard sizes
 ```
 
 CBMC 6 (`brew install cbmc`, or the `.deb` of a CBMC release; CI pins 6.11.0) and Python 3.
@@ -115,17 +116,25 @@ documents, in the order the code checks:
   decoded, or a rejected key).
 - `falcon_keygen`: `INVALID_ARGUMENT` for logn other than 9 and 10 or a NULL buffer,
   `ALIGNMENT`, `BUFFER_LENGTH` for a short scratch or keys of the wrong length, otherwise `OK`,
-  and then the whole scratch is zero.
+  and then the whole scratch has been wiped (`std.crypto.secureZero` called on all of it).
 - `falcon_signing_key_decode`, `falcon_signing_key_to_verifying_key`, `falcon_sign`,
-  `falcon_signing_key_clear`, `falcon_sign`: the statuses as above; a rejected key leaves the
-  storage zeroed; after a clear, signing gives `NOT_DECODED`; `CONTEXT_TOO_LONG` and
+  `falcon_signing_key_clear`, `falcon_sign`, on storage holding any magic word but that of a
+  decoded key: the statuses as above; a rejected key and a clear wipe the whole storage; after a clear, signing gives `NOT_DECODED`; `CONTEXT_TOO_LONG` and
   `INVALID_MESSAGE` as for verification; otherwise `OK`, `SIGNING_FAILED` or `FAULT_DETECTED`;
   and on any error once the key is found, the signature buffer is entirely zero.
 
 Verifying keys: every key that is not the right header at the right length, of any content
-(`KEY=0`); and keys of each degree with the right header, zeros, and any 7 bytes in one group of
-four coefficients at any position, so valid keys and keys with one or more coefficients of q or
-more (`KEY=512`, `KEY=1024`). Every body is covered by the modq harness at smaller sizes only.
+(`KEY=0`, in CI). With `CBMC_FULL=1`, also keys of each degree with the right header, zeros, and
+any 7 bytes in one group of four coefficients at any position, so valid keys and keys with a
+coefficient of q or more (`KEY=512`, `KEY=1024`); these take about ten minutes each and are not
+in CI. Keys with every byte free at the standard sizes are not covered (the modq harness covers
+the decoder on every body at smaller sizes).
+
+Storage, scratch and wipes: the storage and scratch are Zig globals of the types the C ABI casts
+to (`entry.zig`), so CBMC tracks their fields; storage of any content would be a byte array, and
+CBMC needs tens of gigabytes to convert a whole decoded key written into one. The decoded-key
+storage starts with any magic word but the decoded one, the rest zero; the keygen scratch starts
+zero (nothing depends on it). A misaligned pointer points into a small object of its own.
 
 ## What is replaced (the trusted base)
 
@@ -138,7 +147,7 @@ Beyond CBMC, CaDiCaL and the Zig C backend, the proofs take these on trust:
 | `VerifyingKey.verifyMu` | any verdict | abi | known answers, Lean conformance vectors, fuzz tests |
 | `SigningKey.init`, `SigningKey.signWithSeed` | any result, no write | abi | known answers, the fault tests |
 | `keygen.generate` | no write | abi | known answers |
-| `std.crypto.secureZero` | `memset` | abi | it is a byte loop |
+| `std.crypto.secureZero` | `memset`, recording the range | abi | it is a byte loop |
 
 The ABI harnesses therefore prove the argument handling and the plumbing of statuses and buffers
 around the cryptography, not the cryptography.

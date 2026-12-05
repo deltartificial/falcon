@@ -27,14 +27,14 @@ pub const keygen_scratch_size: usize = 49152;
 pub const storage_alignment: usize = 8;
 
 pub const signing_key_magic: u64 = 0x5f59454b4e474953;
-const verifying_key_magic: u64 = 0x5f59454b59524556;
+pub const verifying_key_magic: u64 = 0x5f59454b59524556;
 
 pub const DecodedSigningKey = struct {
     magic: u64,
     key: SigningKey,
 };
 
-const DecodedVerifyingKey = struct {
+pub const DecodedVerifyingKey = struct {
     magic: u64,
     key: VerifyingKey,
 };
