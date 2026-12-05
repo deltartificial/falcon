@@ -4,7 +4,7 @@ ESM package `falcon-wasm`: the library built for `wasm32-freestanding` (single-t
 a small JavaScript wrapper and its TypeScript declarations. Node 20 or later, and browsers.
 
 ```js
-import { HashId, init, keygen, VerifyingKey } from 'falcon-wasm';
+import { HashId, init, keygen, keygenEncoded, VerifyingKey } from 'falcon-wasm';
 
 await init(); // fetches wasm/falcon.wasm next to the module; or init(bytes | URL | WebAssembly.Module)
 const { signingKey, verifyingKey } = keygen(512); // seed from crypto.getRandomValues, or keygen(512, seed)
@@ -12,14 +12,26 @@ const signature = signingKey.sign('message', { context: 'context' }); // Uint8Ar
 verifyingKey.verify(signature, 'message', { context: 'context' }); // true or false
 signingKey.sign(digest, { hashId: HashId.SHA256, randomness }); // pre-hashed, explicit 40 bytes
 new VerifyingKey(verifyingKey.bytes);
+
+const signer = signingKey.signer(); // decoded once into WebAssembly memory, for many signatures
+signer.sign('message'); // the same signatures as signingKey.sign
+signer.free(); // wipes and releases it (or `using signer = ...`)
+const verifier = verifyingKey.verifier(); // the same for verification: verifier.verify(...), free()
+keygenEncoded(512, seed); // { signingKey, verifyingKey }: the encoded keys as Uint8Array, not decoded
 ```
 
 The module imports nothing and has no randomness source or allocator: JavaScript copies every
 buffer into linear memory above `__heap_base` for each call (growing it as needed) and wipes the
 area after any call that touched a secret. A `SigningKey` keeps only the encoded key and decodes
-it for each signature. `verify` returns `false` for a signature that does not verify and throws
-`FalconError` (with its `status`) for a bad argument. There is no batch verification: the module
-is single-threaded.
+it for each signature (a `VerifyingKey` for each verification): nothing of it stays in linear
+memory between calls. A `Signer` (or `Verifier`) decodes the key once into a block of linear
+memory that it keeps until `free()`, which wipes the block and hands it to the next one; a handle
+collected without `free()` is wiped then, when the garbage collector chooses. A `Signer` saves the
+decoding and wiping of the key at each signature, about a tenth of a signature (Falcon-512, Apple
+M4 Pro, Node 26): the rest of the gap with the native library is WebAssembly's. `verify` returns
+`false` for a signature that does not verify and throws `FalconError` (with its `status`) for a
+bad argument. There is no batch verification: the module is single-threaded. The module is built
+with simd128 (about 6% faster signing than without, with the same signatures).
 
 ```sh
 npm run build   # zig build wasm into wasm/falcon.wasm (FALCON_ZIG, FALCON_ZIG_JOBS)

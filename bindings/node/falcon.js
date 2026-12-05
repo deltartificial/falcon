@@ -37,6 +37,7 @@ const DECODED_VERIFYING_KEY_SIZE = 4096;
 const KEYGEN_SCRATCH_SIZE = 49152;
 const PAGE_SIZE = 65536;
 const LOGN = { 512: 9, 1024: 10 };
+const SIGNATURE_SIZE = { 512: 666, 1024: 1280 };
 
 export class FalconError extends Error {
   constructor(status) {
@@ -67,7 +68,8 @@ export async function init(source = new URL('./wasm/falcon.wasm', import.meta.ur
   }
   const result = await WebAssembly.instantiate(source, {});
   const exports = (result.instance ?? result).exports;
-  library = { exports, heapBase: exports.__heap_base.value };
+  const heapBase = exports.__heap_base.value;
+  library = { exports, heapBase, top: heapBase, free: new Map() };
 }
 
 function exports() {
@@ -75,19 +77,40 @@ function exports() {
   return library.exports;
 }
 
-// Every call works in linear memory above __heap_base, which it claims from the start.
+function reserve(end) {
+  const memory = library.exports.memory;
+  if (end > memory.buffer.byteLength) {
+    memory.grow(Math.ceil((end - memory.buffer.byteLength) / PAGE_SIZE));
+  }
+}
+
+// Decoded keys live in blocks of linear memory claimed from __heap_base up and kept, per size, for
+// reuse when released (wiped first). Every call works in an arena above the highest block.
+function claim(size) {
+  const blocks = library.free.get(size);
+  if (blocks?.length) return blocks.pop();
+  const start = (library.top + 7) & ~7;
+  reserve(start + size);
+  library.top = start + size;
+  return start;
+}
+
+function release(pointer, size) {
+  new Uint8Array(library.exports.memory.buffer, pointer, size).fill(0);
+  if (!library.free.has(size)) library.free.set(size, []);
+  library.free.get(size).push(pointer);
+}
+
 class Arena {
   constructor() {
-    this.top = library.heapBase;
+    this.start = library.top;
+    this.top = library.top;
   }
 
   alloc(length) {
     const start = (this.top + 7) & ~7;
     this.top = start + length;
-    const memory = library.exports.memory;
-    if (this.top > memory.buffer.byteLength) {
-      memory.grow(Math.ceil((this.top - memory.buffer.byteLength) / PAGE_SIZE));
-    }
+    reserve(this.top);
     return start;
   }
 
@@ -106,12 +129,14 @@ class Arena {
   }
 
   wipe() {
-    this.view(library.heapBase, this.top - library.heapBase).fill(0);
+    this.view(this.start, this.top - this.start).fill(0);
   }
 }
 
+const encoder = new TextEncoder();
+
 function bytes(value, name) {
-  if (typeof value === 'string') return new TextEncoder().encode(value);
+  if (typeof value === 'string') return encoder.encode(value);
   if (value instanceof Uint8Array) return value;
   if (ArrayBuffer.isView(value)) return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
   if (value instanceof ArrayBuffer) return new Uint8Array(value);
@@ -148,6 +173,36 @@ function degreeOf(length, field) {
   return [512, 1024].find((degree) => sizes(degree)[field] === length);
 }
 
+function verifyStatus(status) {
+  if (status === Status.INVALID_SIGNATURE) return false;
+  check(status);
+  return true;
+}
+
+// A block of linear memory holding a decoded key, released (wiped) by free() or, failing that,
+// when its owner is collected.
+const blocks = new FinalizationRegistry(({ pointer, size }) => release(pointer, size));
+
+class Block {
+  constructor(owner, size) {
+    this.size = size;
+    this.pointer = claim(size);
+    this.token = {};
+    blocks.register(owner, { pointer: this.pointer, size }, this.token);
+  }
+
+  get live() {
+    return this.pointer !== 0;
+  }
+
+  free() {
+    if (!this.live) return;
+    blocks.unregister(this.token);
+    release(this.pointer, this.size);
+    this.pointer = 0;
+  }
+}
+
 export class VerifyingKey {
   #bytes;
 
@@ -170,16 +225,58 @@ export class VerifyingKey {
     message = bytes(message, 'message');
     context = bytes(context, 'context');
     const arena = new Arena();
-    const status = exports().falcon_verify(
+    return verifyStatus(exports().falcon_verify(
       arena.put(this.#bytes), this.#bytes.length,
       arena.put(signature), signature.length,
       arena.put(context), context.length,
       hashId,
       arena.put(message), message.length,
-    );
-    if (status === Status.INVALID_SIGNATURE) return false;
+    ));
+  }
+
+  /** A Verifier: this key decoded once into WebAssembly memory, until its free(). */
+  verifier() {
+    return new Verifier(this.#bytes);
+  }
+}
+
+export class Verifier {
+  #block;
+
+  constructor(encoded) {
+    encoded = bytes(encoded, 'verifying key');
+    this.degree = degreeOf(encoded.length, 'verifyingKey');
+    if (this.degree === undefined) throw new FalconError(Status.INVALID_VERIFYING_KEY);
+    this.#block = new Block(this, DECODED_VERIFYING_KEY_SIZE);
+    const arena = new Arena();
+    const status = exports().falcon_verifying_key_decode(
+      this.#block.pointer, DECODED_VERIFYING_KEY_SIZE, arena.put(encoded), encoded.length);
+    if (status !== Status.OK) this.#block.free();
     check(status);
-    return true;
+  }
+
+  verify(signature, message, { context = new Uint8Array(0), hashId = HashId.RAW } = {}) {
+    if (!this.#block.live) throw new FalconError(Status.NOT_DECODED);
+    signature = bytes(signature, 'signature');
+    message = bytes(message, 'message');
+    context = bytes(context, 'context');
+    const arena = new Arena();
+    return verifyStatus(exports().falcon_verify_decoded(
+      this.#block.pointer,
+      arena.put(signature), signature.length,
+      arena.put(context), context.length,
+      hashId,
+      arena.put(message), message.length,
+    ));
+  }
+
+  /** Releases the decoded key; verifying afterwards throws FalconError (NOT_DECODED). */
+  free() {
+    this.#block.free();
+  }
+
+  [Symbol.dispose]() {
+    this.free();
   }
 }
 
@@ -217,46 +314,117 @@ export class SigningKey {
     }));
   }
 
-  sign(message, { context = new Uint8Array(0), hashId = HashId.RAW, randomness = random(RANDOMNESS_SIZE) } = {}) {
-    message = bytes(message, 'message');
-    context = bytes(context, 'context');
-    randomness = fixed(randomness, RANDOMNESS_SIZE, 'randomness');
-    const length = sizes(this.degree).signature;
-    return this.#decoded((arena, storage) => {
-      const signature = arena.alloc(length);
-      check(exports().falcon_sign(
-        storage,
-        arena.put(randomness),
-        arena.put(context), context.length,
-        hashId,
-        arena.put(message), message.length,
-        signature, length,
-      ));
-      return arena.read(signature, length);
-    });
+  sign(message, options) {
+    return this.#decoded((arena, storage) => signWith(storage, this.degree, message, options, arena));
+  }
+
+  /** A Signer: this key decoded once into WebAssembly memory, until its free(). */
+  signer() {
+    return new Signer(this.#bytes);
   }
 }
 
-export function keygen(degree = 512, seed = random(SEED_SIZE)) {
+// Signs with the decoded key at storage, in the arena given or in one of its own, which it wipes.
+function signWith(storage, degree, message, options, arena) {
+  const { context = new Uint8Array(0), hashId = HashId.RAW, randomness = random(RANDOMNESS_SIZE) } = options ?? {};
+  message = bytes(message, 'message');
+  const contextBytes = bytes(context, 'context');
+  const randomnessBytes = fixed(randomness, RANDOMNESS_SIZE, 'randomness');
+  const length = SIGNATURE_SIZE[degree];
+  const own = arena === undefined;
+  if (own) arena = new Arena();
+  try {
+    const signature = arena.alloc(length);
+    check(exports().falcon_sign(
+      storage,
+      arena.put(randomnessBytes),
+      arena.put(contextBytes), contextBytes.length,
+      hashId,
+      arena.put(message), message.length,
+      signature, length,
+    ));
+    return arena.read(signature, length);
+  } finally {
+    if (own) arena.wipe();
+  }
+}
+
+export class Signer {
+  #block;
+
+  constructor(encoded) {
+    encoded = bytes(encoded, 'signing key');
+    this.degree = degreeOf(encoded.length, 'signingKey');
+    if (this.degree === undefined) throw new FalconError(Status.INVALID_SIGNING_KEY);
+    this.#block = new Block(this, DECODED_SIGNING_KEY_SIZE);
+    const arena = new Arena();
+    let status;
+    try {
+      status = exports().falcon_signing_key_decode(
+        this.#block.pointer, DECODED_SIGNING_KEY_SIZE, arena.put(encoded), encoded.length);
+    } finally {
+      arena.wipe();
+    }
+    if (status !== Status.OK) this.#block.free();
+    check(status);
+  }
+
+  #storage() {
+    if (!this.#block.live) throw new FalconError(Status.NOT_DECODED);
+    return this.#block.pointer;
+  }
+
+  verifyingKey() {
+    const storage = this.#storage();
+    const length = sizes(this.degree).verifyingKey;
+    const arena = new Arena();
+    const key = arena.alloc(length);
+    check(exports().falcon_signing_key_to_verifying_key(storage, key, length));
+    return new VerifyingKey(arena.read(key, length));
+  }
+
+  sign(message, options) {
+    return signWith(this.#storage(), this.degree, message, options);
+  }
+
+  /** Wipes and releases the decoded key; signing afterwards throws FalconError (NOT_DECODED). */
+  free() {
+    this.#block.free();
+  }
+
+  [Symbol.dispose]() {
+    this.free();
+  }
+}
+
+function generate(degree, seed) {
   const n = logn(degree);
   seed = fixed(seed, SEED_SIZE, 'seed');
   const { signingKey, verifyingKey } = sizes(degree);
   const arena = new Arena();
-  let encoded;
   try {
     const scratch = arena.alloc(KEYGEN_SCRATCH_SIZE);
     const sk = arena.alloc(signingKey);
     const vk = arena.alloc(verifyingKey);
     check(exports().falcon_keygen(n, arena.put(seed), sk, signingKey, vk, verifyingKey, scratch, KEYGEN_SCRATCH_SIZE));
-    encoded = { signingKey: arena.read(sk, signingKey), verifyingKey: arena.read(vk, verifyingKey) };
+    return { signingKey: arena.read(sk, signingKey), verifyingKey: arena.read(vk, verifyingKey) };
   } finally {
     arena.wipe();
   }
+}
+
+export function keygen(degree = 512, seed = random(SEED_SIZE)) {
+  const encoded = generate(degree, seed);
   try {
     return { signingKey: new SigningKey(encoded.signingKey), verifyingKey: new VerifyingKey(encoded.verifyingKey) };
   } finally {
     encoded.signingKey.fill(0);
   }
+}
+
+/** The encoded keys of keygen(degree, seed), not decoded; the caller wipes the signing key. */
+export function keygenEncoded(degree = 512, seed = random(SEED_SIZE)) {
+  return generate(degree, seed);
 }
 
 export function verify(verifyingKey, signature, message, options) {

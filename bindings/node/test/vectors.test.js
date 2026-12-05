@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
-import { HashId, SigningKey, VerifyingKey, init, keygen, sizes, verify } from '../falcon.js';
+import { HashId, SigningKey, Signer, VerifyingKey, init, keygen, keygenEncoded, sizes, verify } from '../falcon.js';
 
 await init();
 
@@ -62,6 +62,9 @@ for (const degree of [512, 1024]) {
       const pair = keygen(degree, knownAnswerStream(degree, Number(index)).subarray(0, 32));
       assert.equal(hex(pair.signingKey.bytes), signingKey);
       assert.equal(hex(pair.verifyingKey.bytes), verifyingKey);
+      const encoded = keygenEncoded(degree, knownAnswerStream(degree, Number(index)).subarray(0, 32));
+      assert.equal(hex(encoded.signingKey), signingKey);
+      assert.equal(hex(encoded.verifyingKey), verifyingKey);
     }
   });
 
@@ -72,6 +75,10 @@ for (const degree of [512, 1024]) {
       assert.ok(key.verify(fromHex(signature), message, { context: 'domain', hashId }));
       assert.ok(verify(fromHex(verifyingKey), fromHex(signature), message, { context: 'domain', hashId }));
       assert.equal(key.verify(fromHex(signature), 'other', { context: 'domain', hashId }), false);
+      const verifier = key.verifier();
+      assert.ok(verifier.verify(fromHex(signature), message, { context: 'domain', hashId }));
+      assert.equal(verifier.verify(fromHex(signature), 'other', { context: 'domain', hashId }), false);
+      verifier.free();
     }
   });
 
@@ -88,18 +95,26 @@ for (const degree of [512, 1024]) {
       assert.deepEqual(signature, tail(signatures, degree, Number(index), 'signature'));
       assert.equal(hex(sha3(signingKey.bytes, verifyingKey.bytes, signature)), digest);
       assert.deepEqual(extraSignature(signingKey, Number(index)), tail(extras, degree, Number(index), 'signature'));
+      const signer = signingKey.signer();
+      assert.deepEqual(signer.sign(message, { context: 'domain', hashId, randomness: stream.subarray(32) }), signature);
+      assert.deepEqual(extraSignature(signer, Number(index)), tail(extras, degree, Number(index), 'signature'));
+      signer.free();
     }
   });
 
   test(`bulk ${degree}`, () => {
     const { signingKey } = keygen(degree, knownAnswerStream(degree, 0).subarray(0, 32));
-    const all = createHash('sha3-256');
-    for (let counter = 0; counter < BULK_SIGNATURES; counter++) {
-      const randomness = shake(40, encoder.encode('bulk'), Uint8Array.of(LOGN[degree]), u32(counter));
-      const message = new Uint8Array([...encoder.encode('bulk message '), ...u32(counter)]);
-      all.update(signingKey.sign(message, { randomness }));
+    const signer = new Signer(signingKey.bytes);
+    for (const key of [signingKey, signer]) {
+      const all = createHash('sha3-256');
+      for (let counter = 0; counter < BULK_SIGNATURES; counter++) {
+        const randomness = shake(40, encoder.encode('bulk'), Uint8Array.of(LOGN[degree]), u32(counter));
+        const message = new Uint8Array([...encoder.encode('bulk message '), ...u32(counter)]);
+        all.update(key.sign(message, { randomness }));
+      }
+      assert.equal(all.digest('hex'), rows('bulk.txt', degree)[0][1]);
     }
-    assert.equal(all.digest('hex'), rows('bulk.txt', degree)[0][1]);
+    signer.free();
   });
 }
 

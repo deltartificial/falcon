@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 
-import { FalconError, HashId, SigningKey, Status, VerifyingKey, init, keygen, sizes } from '../falcon.js';
+import {
+  FalconError, HashId, SigningKey, Signer, Status, Verifier, VerifyingKey, init, keygen, keygenEncoded, sizes,
+} from '../falcon.js';
 
 await init();
 
@@ -72,4 +74,61 @@ test('large message grows memory', () => {
   const { signingKey, verifyingKey } = keygen(512);
   const message = new Uint8Array(3 << 20).fill(1);
   assert.ok(verifyingKey.verify(signingKey.sign(message), message));
+});
+
+test('signer and verifier: decoded once, freed', () => {
+  const { signingKey, verifyingKey } = keygen(512);
+  const signer = signingKey.signer();
+  const verifier = verifyingKey.verifier();
+  assert.equal(signer.degree, 512);
+  assert.equal(verifier.degree, 512);
+  const randomness = new Uint8Array(40).fill(3);
+  const signature = signer.sign('message', { context: 'context', randomness });
+  assert.deepEqual(signature, signingKey.sign('message', { context: 'context', randomness }));
+  assert.ok(verifier.verify(signature, 'message', { context: 'context' }));
+  assert.equal(verifier.verify(signature, 'other', { context: 'context' }), false);
+  assert.deepEqual(signer.verifyingKey().bytes, verifyingKey.bytes);
+  rejects(Status.CONTEXT_TOO_LONG, () => signer.sign('message', { context: new Uint8Array(256) }));
+  rejects(Status.INVALID_ARGUMENT, () => verifier.verify(signature, 'message', { hashId: 0x42 }));
+  signer.free();
+  verifier.free();
+  signer.free();
+  rejects(Status.NOT_DECODED, () => signer.sign('message'));
+  rejects(Status.NOT_DECODED, () => signer.verifyingKey());
+  rejects(Status.NOT_DECODED, () => verifier.verify(signature, 'message'));
+  rejects(Status.INVALID_SIGNING_KEY, () => new Signer(signingKey.bytes.subarray(1)));
+  const bad = signingKey.bytes;
+  bad[0] ^= 0xff;
+  rejects(Status.INVALID_SIGNING_KEY, () => new Signer(bad));
+  rejects(Status.INVALID_VERIFYING_KEY, () => new Verifier(new Uint8Array(sizes(512).verifyingKey)));
+});
+
+test('live and freed signers and verifiers do not overlap', () => {
+  const keys = [512, 1024, 512].map((degree) => keygen(degree));
+  const randomness = new Uint8Array(40).fill(1);
+  const expected = keys.map(({ signingKey }) => signingKey.sign('message', { randomness }));
+  for (let round = 0; round < 8; round++) {
+    const signers = keys.map(({ signingKey }) => signingKey.signer());
+    const verifiers = keys.map(({ verifyingKey }) => verifyingKey.verifier());
+    signers[round % 3].free();
+    signers[round % 3] = keys[round % 3].signingKey.signer();
+    for (let i = 0; i < keys.length; i++) {
+      const signature = signers[i].sign('message', { randomness });
+      assert.deepEqual(signature, expected[i]);
+      assert.ok(verifiers[i].verify(signature, 'message'));
+      assert.ok(keys[i].verifyingKey.verify(signature, 'message'));
+    }
+    for (const handle of [...signers, ...verifiers]) handle.free();
+  }
+});
+
+test('keygenEncoded returns the keys of keygen', () => {
+  const seed = new Uint8Array(32).fill(5);
+  for (const degree of [512, 1024]) {
+    const { signingKey, verifyingKey } = keygenEncoded(degree, seed);
+    const pair = keygen(degree, seed);
+    assert.deepEqual(signingKey, pair.signingKey.bytes);
+    assert.deepEqual(verifyingKey, pair.verifyingKey.bytes);
+  }
+  assert.throws(() => keygenEncoded(512, new Uint8Array(31)), RangeError);
 });
