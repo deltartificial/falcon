@@ -112,35 +112,70 @@ pub fn internalToExternal(logn: u32, a: []u16) void {
     }
 }
 
-/// Butterflies run on vectors of `lanes` pairs; degrees below `vector_degree_min` stay scalar.
+/// Butterflies run on vectors of `lanes` 16-bit values in [1, q]; degrees below
+/// `vector_degree_min` stay scalar. @select computes both of its operands, hence the wrapping
+/// arithmetic in the branch not taken.
 const lanes = 16;
-const Lanes = @Vector(lanes, u32);
+const Lanes = @Vector(lanes, u16);
+const Wide = @Vector(lanes, u32);
 const vector_degree_min = 2 * lanes;
+const modulus_lanes: Lanes = @splat(q);
+
+/// Montgomery multiplication with R = 2^16 in the vector butterflies: a twiddle s of the tables
+/// (s = w * 2^32 mod q, for the 2^-32 of `mmul`) is stored as s * 2^-16 mod q, so that the
+/// product is the same residue, together with its product by -1/q mod 2^16.
+const montgomery_factor: u32 = 16;
+const q_inverse_negated_16: u16 = @truncate(q_inverse_negated);
+
+const Twiddles16 = struct { value: [1024]u16, prime: [1024]u16 };
+
+fn twiddlesFor16(comptime source: [1024]u16) Twiddles16 {
+    @setEvalBranchQuota(200_000);
+    var result: Twiddles16 = undefined;
+    const inverse_r = inverseModQ(1 << montgomery_factor);
+    for (source, 0..) |entry, index| {
+        const value: u32 = (@as(u32, entry) * inverse_r) % q;
+        const canonical: u16 = @intCast(if (value == 0) q else value);
+        result.value[index] = canonical;
+        result.prime[index] = canonical *% q_inverse_negated_16;
+    }
+    return result;
+}
+
+fn inverseModQ(x: u32) u32 {
+    var result: u32 = 1;
+    var base = x % q;
+    var exponent: u32 = q - 2;
+    while (exponent > 0) : (exponent >>= 1) {
+        if (exponent & 1 == 1) result = (result * base) % q;
+        base = (base * base) % q;
+    }
+    return result;
+}
+
+const forward_16 = twiddlesFor16(tables.forward);
+const inverse_16 = twiddlesFor16(tables.inverse);
 
 inline fn addLanes(x: Lanes, y: Lanes) Lanes {
-    const modulus: Lanes = @splat(q);
-    const a = modulus -% (x + y);
-    const b = a +% (modulus & (a >> @splat(16)));
-    return modulus - b;
+    const sum = x + y;
+    return @select(u16, sum > modulus_lanes, sum -% modulus_lanes, sum);
 }
 
 inline fn subLanes(x: Lanes, y: Lanes) Lanes {
-    const modulus: Lanes = @splat(q);
-    const a = y -% x;
-    const b = a +% (modulus & (a >> @splat(16)));
-    return modulus - b;
+    return @select(u16, x > y, x -% y, (x + modulus_lanes) -% y);
 }
 
 inline fn halfLanes(x: Lanes) Lanes {
-    const modulus: Lanes = @splat(q);
     const one: Lanes = @splat(1);
-    return (x + ((@as(Lanes, @splat(0)) -% (x & one)) & modulus)) >> @splat(1);
+    return (x + ((@as(Lanes, @splat(0)) -% (x & one)) & modulus_lanes)) >> @splat(1);
 }
 
-inline fn multiplyLanes(x: Lanes, y: Lanes) Lanes {
-    const b = (x * y) *% @as(Lanes, @splat(q_inverse_negated));
-    const c = (b >> @splat(16)) * @as(Lanes, @splat(q));
-    return (c >> @splat(16)) + @as(Lanes, @splat(1));
+/// x * s * 2^-16 mod q in [1, q], for x, s in [1, q] and prime = s * (-1/q) mod 2^16.
+inline fn multiplyLanes(x: Lanes, s: Lanes, prime: Lanes) Lanes {
+    const m = x *% prime;
+    const t = @as(Wide, x) * @as(Wide, s) + @as(Wide, m) * @as(Wide, @splat(q));
+    const u: Lanes = @truncate(t >> @splat(montgomery_factor));
+    return @select(u16, u > modulus_lanes, u -% modulus_lanes, u);
 }
 
 /// Shuffle masks for butterflies at distance `distance` < lanes, over a chunk of 2 * lanes
@@ -178,22 +213,20 @@ fn SmallLevel(comptime distance: usize) type {
     };
 }
 
-inline fn loadChunk(a: []const u16, start: usize) @Vector(2 * lanes, u32) {
-    const words: @Vector(2 * lanes, u16) = a[start..][0 .. 2 * lanes].*;
-    return words;
+inline fn loadChunk(a: []const u16, start: usize) @Vector(2 * lanes, u16) {
+    return a[start..][0 .. 2 * lanes].*;
 }
 
-inline fn storeChunk(a: []u16, start: usize, chunk: @Vector(2 * lanes, u32)) void {
-    a[start..][0 .. 2 * lanes].* = @as([2 * lanes]u16, @as(@Vector(2 * lanes, u16), @intCast(chunk)));
+inline fn storeChunk(a: []u16, start: usize, chunk: @Vector(2 * lanes, u16)) void {
+    a[start..][0 .. 2 * lanes].* = chunk;
 }
 
 inline fn loadLanes(a: []const u16, start: usize) Lanes {
-    const words: @Vector(lanes, u16) = a[start..][0..lanes].*;
-    return words;
+    return a[start..][0..lanes].*;
 }
 
 inline fn storeLanes(a: []u16, start: usize, values: Lanes) void {
-    a[start..][0..lanes].* = @as([lanes]u16, @as(@Vector(lanes, u16), @intCast(values)));
+    a[start..][0..lanes].* = values;
 }
 
 fn forwardLevelSmall(comptime distance: usize, a: []u16, n: usize) void {
@@ -203,11 +236,13 @@ fn forwardLevelSmall(comptime distance: usize, a: []u16, n: usize) void {
     while (start < n) : (start += 2 * lanes) {
         const chunk = loadChunk(a, start);
         const block = m + start / (2 * distance);
-        const twiddles: @Vector(Level.blocks, u32) = @as(@Vector(Level.blocks, u16), tables.forward[block..][0..Level.blocks].*);
-        const s = @shuffle(u32, twiddles, undefined, Level.twiddle);
-        const x1 = @shuffle(u32, chunk, undefined, Level.first);
-        const x2 = multiplyLanes(@shuffle(u32, chunk, undefined, Level.second), s);
-        storeChunk(a, start, @shuffle(u32, addLanes(x1, x2), subLanes(x1, x2), Level.merged));
+        const twiddles: @Vector(Level.blocks, u16) = forward_16.value[block..][0..Level.blocks].*;
+        const primes: @Vector(Level.blocks, u16) = forward_16.prime[block..][0..Level.blocks].*;
+        const s = @shuffle(u16, twiddles, undefined, Level.twiddle);
+        const s_prime = @shuffle(u16, primes, undefined, Level.twiddle);
+        const x1 = @shuffle(u16, chunk, undefined, Level.first);
+        const x2 = multiplyLanes(@shuffle(u16, chunk, undefined, Level.second), s, s_prime);
+        storeChunk(a, start, @shuffle(u16, addLanes(x1, x2), subLanes(x1, x2), Level.merged));
     }
 }
 
@@ -216,11 +251,12 @@ fn forwardLevelWide(a: []u16, n: usize, half_t: usize) void {
     const m = n / (2 * half_t);
     var start: usize = 0;
     for (0..m) |i| {
-        const s: Lanes = @splat(tables.forward[i + m]);
+        const s: Lanes = @splat(forward_16.value[i + m]);
+        const s_prime: Lanes = @splat(forward_16.prime[i + m]);
         var j1 = start;
         while (j1 < start + half_t) : (j1 += lanes) {
             const x1 = loadLanes(a, j1);
-            const x2 = multiplyLanes(loadLanes(a, j1 + half_t), s);
+            const x2 = multiplyLanes(loadLanes(a, j1 + half_t), s, s_prime);
             storeLanes(a, j1, addLanes(x1, x2));
             storeLanes(a, j1 + half_t, subLanes(x1, x2));
         }
@@ -247,13 +283,15 @@ fn inverseLevelSmall(comptime distance: usize, a: []u16, n: usize) void {
     while (start < n) : (start += 2 * lanes) {
         const chunk = loadChunk(a, start);
         const block = half_m + start / (2 * distance);
-        const twiddles: @Vector(Level.blocks, u32) = @as(@Vector(Level.blocks, u16), tables.inverse[block..][0..Level.blocks].*);
-        const s = @shuffle(u32, twiddles, undefined, Level.twiddle);
-        const x1 = @shuffle(u32, chunk, undefined, Level.first);
-        const x2 = @shuffle(u32, chunk, undefined, Level.second);
+        const twiddles: @Vector(Level.blocks, u16) = inverse_16.value[block..][0..Level.blocks].*;
+        const primes: @Vector(Level.blocks, u16) = inverse_16.prime[block..][0..Level.blocks].*;
+        const s = @shuffle(u16, twiddles, undefined, Level.twiddle);
+        const s_prime = @shuffle(u16, primes, undefined, Level.twiddle);
+        const x1 = @shuffle(u16, chunk, undefined, Level.first);
+        const x2 = @shuffle(u16, chunk, undefined, Level.second);
         const y1 = halfLanes(addLanes(x1, x2));
-        const y2 = multiplyLanes(subLanes(x1, x2), s);
-        storeChunk(a, start, @shuffle(u32, y1, y2, Level.merged));
+        const y2 = multiplyLanes(subLanes(x1, x2), s, s_prime);
+        storeChunk(a, start, @shuffle(u16, y1, y2, Level.merged));
     }
 }
 
@@ -262,13 +300,14 @@ fn inverseLevelWide(a: []u16, n: usize, t: usize) void {
     const half_m = n / (2 * t);
     var start: usize = 0;
     for (0..half_m) |i| {
-        const s: Lanes = @splat(tables.inverse[i + half_m]);
+        const s: Lanes = @splat(inverse_16.value[i + half_m]);
+        const s_prime: Lanes = @splat(inverse_16.prime[i + half_m]);
         var j1 = start;
         while (j1 < start + t) : (j1 += lanes) {
             const x1 = loadLanes(a, j1);
             const x2 = loadLanes(a, j1 + t);
             storeLanes(a, j1, halfLanes(addLanes(x1, x2)));
-            storeLanes(a, j1 + t, multiplyLanes(subLanes(x1, x2), s));
+            storeLanes(a, j1 + t, multiplyLanes(subLanes(x1, x2), s, s_prime));
         }
         start += 2 * t;
     }
@@ -410,6 +449,30 @@ pub fn divideSmallToExternal(logn: u32, f: []const i8, g: []const i8, h: []u16, 
     toNtt(logn, h);
     for (h[0..n], scratch[0..n]) |*x, y| x.* = @intCast(divide(x.*, y));
     internalToExternal(logn, h);
+}
+
+test "the 16-bit vector NTT matches the scalar one at every vector degree" {
+    var prng = std.Random.DefaultPrng.init(7);
+    var logn: u32 = 5;
+    while (logn <= params.logn_1024) : (logn += 1) {
+        const n = params.degree(logn);
+        for (0..12) |round| {
+            var a: [1024]u16 = undefined;
+            for (a[0..n]) |*value| value.* = switch (round) {
+                0 => 1,
+                1 => q,
+                2 => @intCast(q - 1),
+                else => prng.random().intRangeAtMost(u16, 1, q),
+            };
+            var scalar = a;
+            toNtt(logn, &a);
+            toNttScalar(logn, &scalar);
+            try std.testing.expectEqualSlices(u16, scalar[0..n], a[0..n]);
+            fromNtt(logn, &a);
+            fromNttScalar(logn, &scalar);
+            try std.testing.expectEqualSlices(u16, scalar[0..n], a[0..n]);
+        }
+    }
 }
 
 test "ntt round trip and division" {
