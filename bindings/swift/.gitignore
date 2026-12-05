@@ -1,3 +1,4 @@
 .build/
 .native/
 .swiftpm/
+CFalcon.xcframework/

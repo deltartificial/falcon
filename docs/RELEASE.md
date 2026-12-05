@@ -16,7 +16,8 @@ by `scripts/check`) checks that the Rust workspace (`bindings/rust/Cargo.toml`, 
    It checks the versions, a clean tree and `scripts/check`, builds every package below into a
    temporary directory (natives cross-compiled by Zig for every platform; the XCFramework where
    `lipo` exists), checks every archive with `scripts/package verify` (exact entries, the machine
-   of each library, macOS 11.0, `SHA256SUMS`), then installs the packages of this machine's
+   of each library, macOS 11.0, the platform and minimum version of each object of the
+   XCFramework, `SHA256SUMS`), then installs the packages of this machine's
    platform with `tests/install/run BINDING --release DIR` and runs each consumer.
    `FALCON_RELEASE_CHECK=0` skips `scripts/check`, `FALCON_RELEASE_DIRTY=1` allows uncommitted
    changes; `FALCON_SWIFT=0`, `FALCON_ROSETTA=0`, `FALCON_ZIG` and `FALCON_ZIG_JOBS` pass through.
@@ -38,7 +39,8 @@ On a `v*` tag, `.github/workflows/release.yml` fails unless the tag is `v` follo
 of `build.zig.zon`, runs the tests, and:
 
 - `packages` (Linux): `scripts/package build dist`, every package but Swift's;
-- `swift` (macOS): `scripts/package build dist swift`;
+- `swift` (macOS): `scripts/package build dist swift`, the XCFramework for macOS, iOS and the iOS
+  simulator;
 - `verify`: `SHA256SUMS` and `scripts/package verify dist --swift`;
 - `install`: on Linux x86_64 and aarch64, macOS arm64 and x86_64, and Windows x86_64, each package
   of the platform installed without Zig by `tests/install/run BINDING --release dist`, its consumer
@@ -56,7 +58,9 @@ published.
 
 Natives are built by Zig (ReleaseFast, baseline CPU) for `x86_64-linux-gnu` and
 `aarch64-linux-gnu` (glibc 2.17), `x86_64-macos` and `aarch64-macos` (macOS 11.0) and
-`x86_64-windows`, all cross-compiled from Linux; only the XCFramework needs macOS (`lipo`).
+`x86_64-windows`, all cross-compiled from Linux, and for the XCFramework `aarch64-ios` and
+`aarch64-ios-simulator`, `x86_64-ios-simulator` (iOS 14.0; static only, no SDK needed); only the
+XCFramework needs macOS (`lipo`, or `llvm-lipo` elsewhere).
 Archives written by `scripts/package` are reproducible (sorted, owner 0, the last commit's time).
 
 | File | Contents |
@@ -68,7 +72,7 @@ Archives written by `scripts/package` are reproducible (sorted, owner 0, the las
 | `FnDsa.<v>.nupkg` | `runtimes/{linux-x64,linux-arm64,osx-x64,osx-arm64,win-x64}/native/` |
 | `fndsa-<v>-<platform>.gem` | platform gems with the shared library: `x86_64-linux-gnu`, `aarch64-linux-gnu`, `x86_64-darwin`, `arm64-darwin`, `x64-mingw-ucrt` |
 | `falcon-sys-<v>.crate`, `falcon-<v>.crate` | `cargo package`; `falcon-sys` carries the Zig sources in `zig/` and builds them with Zig |
-| `falcon-swift-<v>.xcframework.zip` | `CFalcon.xcframework`: `libfalcon.a` for macOS arm64 and x86_64, `falcon.h`, a module map |
+| `falcon-swift-<v>.xcframework.zip` | `CFalcon.xcframework`: `libfalcon.a`, `falcon.h` and a module map in `macos-arm64_x86_64` (macOS 11.0), `ios-arm64` and `ios-arm64_x86_64-simulator` (iOS 14.0) |
 | `falcon-solidity-<v>.tar.gz` | `src/` of `solidity/` and its README |
 | `SHA256SUMS` | the SHA-256 of every file above |
 
@@ -81,8 +85,10 @@ Swift: there is no `Package.swift` at the repository root. SwiftPM refuses the `
 manifest would have to point a `binaryTarget` at the release's XCFramework with its checksum,
 which is only known once the tag's packages are built. Use the XCFramework from the release
 (`.binaryTarget(name: "CFalcon", url: ".../falcon-swift-<v>.xcframework.zip", checksum: "...")`,
-the checksum being its SHA-256, under a copy of `bindings/swift/Sources/Falcon`) or a clone as a
-path dependency.
+the checksum being its SHA-256, under a copy of `bindings/swift/Sources/Falcon`; this is the way for
+iOS) or a clone as a path dependency (macOS and Linux). `.github/workflows/ios.yml` runs the Swift
+tests on the iOS simulator against the XCFramework on every pull request that touches the library,
+the vectors, the packaging or the Swift bindings.
 
 Verify a download:
 

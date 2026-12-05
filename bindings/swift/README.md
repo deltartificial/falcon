@@ -1,7 +1,8 @@
 # Swift bindings
 
 SwiftPM package `Falcon` over the C ABI, linking `libfalcon.a` statically through the `CFalcon`
-system library target. Swift 6, macOS 13 or later and Linux; no Foundation in the library.
+system library target. Swift 6, macOS 13 or later, iOS 14 or later (through the XCFramework) and
+Linux; no Foundation in the library.
 
 ```swift
 import Falcon
@@ -43,10 +44,30 @@ swift run -c release falcon-bench
 ```
 
 Releases ship `falcon-swift-<version>.xcframework.zip`: `CFalcon.xcframework`, the static library
-for macOS 11.0 (arm64 and x86_64) with `falcon.h` and its module map. A package can take it as
-`.binaryTarget(name: "CFalcon", url: "<release URL>", checksum: "<its SHA-256, in the release
-notes>")` and build `Sources/Falcon/Falcon.swift` in a target depending on it. There is no
-`Package.swift` at the repository root: [docs/RELEASE.md](../../docs/RELEASE.md) says why.
+with `falcon.h` and its module map for macOS 11.0 (`macos-arm64_x86_64`), iOS 14.0 devices
+(`ios-arm64`) and the iOS 14.0 simulator (`ios-arm64_x86_64-simulator`), all cross-compiled by Zig
+without the Apple SDKs. A package can take it as `.binaryTarget(name: "CFalcon", url: "<release
+URL>", checksum: "<its SHA-256, in the release notes>")` and build `Sources/Falcon/Falcon.swift` in a
+target depending on it. There is no `Package.swift` at the repository root:
+[docs/RELEASE.md](../../docs/RELEASE.md) says why.
+
+## iOS
+
+`FALCON_XCFRAMEWORK=1` makes `CFalcon` the `CFalcon.xcframework` in this directory instead of the
+library of `build-native`, so that Xcode builds the package, its tests included, for iOS
+(`falcon-bench`, a command-line tool, stays with `build-native`):
+
+```sh
+scripts/package build dist swift      # at the repository root; Zig and lipo
+unzip dist/falcon-swift-*.xcframework.zip -d bindings/swift
+cd bindings/swift
+FALCON_XCFRAMEWORK=1 xcodebuild test -scheme Falcon -destination 'platform=iOS Simulator,name=iPhone 16'
+```
+
+CI (`.github/workflows/ios.yml`) checks the platform and minimum iOS of each library with `otool`,
+links the package for an iOS device and runs every test on the iOS simulator, arm64 and x86_64: the
+known answers, the vectors and the conformance vectors of `vectors/formal`, byte for byte as on
+macOS and Linux. iOS 14.0 runs on every device iOS 13 did and is the first with an arm64 simulator.
 
 ## Overhead
 

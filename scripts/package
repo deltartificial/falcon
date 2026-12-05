@@ -16,11 +16,12 @@ Kinds (default: all but swift): c, npm, python, java, dotnet, ruby, rust, solidi
 - rust: falcon-sys-<version>.crate (with the Zig sources) and falcon-<version>.crate.
 - solidity: falcon-solidity-<version>.tar.gz, solidity/src and its README.
 - swift (macOS, or lipo/llvm-lipo on the PATH): falcon-swift-<version>.xcframework.zip, a static
-  CFalcon.xcframework for macOS arm64 and x86_64; its SHA-256 is the binaryTarget checksum.
+  CFalcon.xcframework for macOS (arm64, x86_64), iOS (arm64) and the iOS simulator (arm64, x86_64);
+  its SHA-256 is the binaryTarget checksum.
 
 Natives are cross-compiled by Zig (ReleaseFast, baseline CPU) for FALCON_PACKAGE_PLATFORMS
 (default: linux-x86_64 linux-aarch64 macos-x86_64 macos-aarch64 windows-x86_64), glibc 2.17 and
-macOS 11.0. FALCON_ZIG: the zig binary; FALCON_ZIG_JOBS: zig's -j. Archives written here are
+macOS 11.0; the XCFramework's iOS libraries target iOS 14.0. FALCON_ZIG: the zig binary; FALCON_ZIG_JOBS: zig's -j. Archives written here are
 reproducible: sorted, owner 0, mtime SOURCE_DATE_EPOCH (default: the last commit's time).
 """
 
@@ -74,6 +75,29 @@ PLATFORMS = {
         Platform("windows-x86_64", "x86_64-windows-gnu", "x86_64-windows", "win_amd64", "x64-mingw-ucrt", "win-x64",
                  "pe-x86_64"),
     ]
+}
+
+# The libraries of the XCFramework: identifier, platform and variant of its Info.plist, slices.
+IOS_MINIMUM = "14.0"
+IOS_PLATFORMS = {
+    platform.name: platform
+    for platform in [
+        Platform("ios-aarch64", f"aarch64-ios.{IOS_MINIMUM}", "", "", "", "", "macho-arm64"),
+        Platform("ios-simulator-aarch64", f"aarch64-ios.{IOS_MINIMUM}-simulator", "", "", "", "", "macho-arm64"),
+        Platform("ios-simulator-x86_64", f"x86_64-ios.{IOS_MINIMUM}-simulator", "", "", "", "", "macho-x86_64"),
+    ]
+}
+XCFRAMEWORK_LIBRARIES = [
+    ("macos-arm64_x86_64", "macos", None, [PLATFORMS["macos-aarch64"], PLATFORMS["macos-x86_64"]]),
+    ("ios-arm64", "ios", None, [IOS_PLATFORMS["ios-aarch64"]]),
+    ("ios-arm64_x86_64-simulator", "ios", "simulator",
+     [IOS_PLATFORMS["ios-simulator-aarch64"], IOS_PLATFORMS["ios-simulator-x86_64"]]),
+]
+# LC_BUILD_VERSION platform and minimum of every object in each library of the XCFramework.
+XCFRAMEWORK_OBJECTS = {
+    "macos-arm64_x86_64": {("macho-arm64", 1, "11.0"), ("macho-x86_64", 1, "11.0")},
+    "ios-arm64": {("macho-arm64", 2, IOS_MINIMUM)},
+    "ios-arm64_x86_64-simulator": {("macho-arm64", 7, IOS_MINIMUM), ("macho-x86_64", 7, IOS_MINIMUM)},
 }
 
 
@@ -257,48 +281,60 @@ class Builder:
     def swift(self) -> None:
         lipo = tool("lipo", "llvm-lipo", "llvm-lipo-18", "llvm-lipo-17")
         framework = self.work / "swift" / "CFalcon.xcframework"
-        library = framework / "macos-arm64_x86_64"
-        (library / "Headers").mkdir(parents=True)
-        archives = [self.native(PLATFORMS[name]) / "lib/libfalcon.a" for name in ["macos-aarch64", "macos-x86_64"]]
-        run([lipo, "-create", *archives, "-output", library / "libfalcon.a"])
-        shutil.copy(ROOT / "include/falcon.h", library / "Headers/falcon.h")
-        (library / "Headers/module.modulemap").write_text(
-            'module CFalcon {\n    header "falcon.h"\n    export *\n}\n')
-        (framework / "Info.plist").write_text(XCFRAMEWORK_PLIST)
+        for identifier, _, _, slices in XCFRAMEWORK_LIBRARIES:
+            library = framework / identifier
+            (library / "Headers").mkdir(parents=True)
+            archives = [self.native(platform) / "lib/libfalcon.a" for platform in slices]
+            if len(archives) == 1:
+                shutil.copy(archives[0], library / "libfalcon.a")
+            else:
+                run([lipo, "-create", *archives, "-output", library / "libfalcon.a"])
+            shutil.copy(ROOT / "include/falcon.h", library / "Headers/falcon.h")
+            (library / "Headers/module.modulemap").write_text(
+                'module CFalcon {\n    header "falcon.h"\n    export *\n}\n')
+        (framework / "Info.plist").write_text(xcframework_plist())
         write_zip(self.out / f"falcon-swift-{self.version}.xcframework.zip", framework, "CFalcon.xcframework")
 
 
-XCFRAMEWORK_PLIST = """<?xml version="1.0" encoding="UTF-8"?>
+def xcframework_plist() -> str:
+    libraries = []
+    for identifier, platform, variant, slices in XCFRAMEWORK_LIBRARIES:
+        architectures = "".join(f"\t\t\t\t<string>{XCFRAMEWORK_ARCHITECTURES[slice.machine]}</string>\n"
+                                for slice in slices)
+        variant_entry = f"\t\t\t<key>SupportedPlatformVariant</key>\n\t\t\t<string>{variant}</string>\n" if variant else ""
+        libraries.append(f"""\t\t<dict>
+\t\t\t<key>BinaryPath</key>
+\t\t\t<string>libfalcon.a</string>
+\t\t\t<key>HeadersPath</key>
+\t\t\t<string>Headers</string>
+\t\t\t<key>LibraryIdentifier</key>
+\t\t\t<string>{identifier}</string>
+\t\t\t<key>LibraryPath</key>
+\t\t\t<string>libfalcon.a</string>
+\t\t\t<key>SupportedArchitectures</key>
+\t\t\t<array>
+{architectures}\t\t\t</array>
+\t\t\t<key>SupportedPlatform</key>
+\t\t\t<string>{platform}</string>
+{variant_entry}\t\t</dict>
+""")
+    return f"""<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>AvailableLibraries</key>
-	<array>
-		<dict>
-			<key>BinaryPath</key>
-			<string>libfalcon.a</string>
-			<key>HeadersPath</key>
-			<string>Headers</string>
-			<key>LibraryIdentifier</key>
-			<string>macos-arm64_x86_64</string>
-			<key>LibraryPath</key>
-			<string>libfalcon.a</string>
-			<key>SupportedArchitectures</key>
-			<array>
-				<string>arm64</string>
-				<string>x86_64</string>
-			</array>
-			<key>SupportedPlatform</key>
-			<string>macos</string>
-		</dict>
-	</array>
-	<key>CFBundlePackageType</key>
-	<string>XFWK</string>
-	<key>XCFrameworkFormatVersion</key>
-	<string>1.0</string>
+\t<key>AvailableLibraries</key>
+\t<array>
+{"".join(libraries)}\t</array>
+\t<key>CFBundlePackageType</key>
+\t<string>XFWK</string>
+\t<key>XCFrameworkFormatVersion</key>
+\t<string>1.0</string>
 </dict>
 </plist>
 """
+
+
+XCFRAMEWORK_ARCHITECTURES = {"macho-arm64": "arm64", "macho-x86_64": "x86_64"}
 
 
 def clear_ruby_libraries() -> None:
@@ -368,17 +404,46 @@ def machine(data: bytes) -> str:
     return "unknown"
 
 
-def macos_minimum(data: bytes) -> str | None:
-    """minos of LC_BUILD_VERSION in a 64-bit Mach-O image."""
+def build_version(data: bytes) -> tuple[int, str] | None:
+    """platform and minos of LC_BUILD_VERSION in a 64-bit Mach-O image."""
     commands = struct.unpack_from("<I", data, 16)[0]
     offset = 32
     for _ in range(commands):
         command, size = struct.unpack_from("<II", data, offset)
         if command == 0x32:
-            minimum = struct.unpack_from("<I", data, offset + 12)[0]
-            return f"{minimum >> 16}.{(minimum >> 8) & 0xFF}"
+            platform, minimum = struct.unpack_from("<II", data, offset + 8)
+            return platform, f"{minimum >> 16}.{(minimum >> 8) & 0xFF}"
         offset += size
     return None
+
+
+def macos_minimum(data: bytes) -> str | None:
+    version = build_version(data)
+    return version[1] if version else None
+
+
+def objects(data: bytes) -> list[bytes]:
+    """The Mach-O objects of a static library, thin or universal (fat), or the image itself."""
+    kind = machine(data)
+    if kind == "fat":
+        count = struct.unpack_from(">I", data, 4)[0]
+        found = []
+        for index in range(count):
+            offset, size = struct.unpack_from(">II", data, 8 + 20 * index + 8)
+            found += objects(data[offset:offset + size])
+        return found
+    if kind == "archive":
+        found, offset = [], 8
+        while offset + 60 <= len(data):
+            name, size = data[offset:offset + 16].decode().strip(), int(data[offset + 48:offset + 58].decode())
+            body = data[offset + 60:offset + 60 + size]
+            if name.startswith("#1/"):
+                body = body[int(name[3:]):]
+            if machine(body).startswith("macho"):
+                found.append(body)
+            offset += 60 + size + (size & 1)
+        return found
+    return [data] if kind.startswith("macho") else []
 
 
 class Archive:
@@ -525,10 +590,23 @@ class Verifier:
         self.entries(archive, {f"{name}/README.md"} | sources)
 
     def swift(self, archive: Archive) -> None:
-        library = "CFalcon.xcframework/macos-arm64_x86_64"
-        self.entries(archive, {"CFalcon.xcframework/Info.plist", f"{library}/libfalcon.a",
-                               f"{library}/Headers/falcon.h", f"{library}/Headers/module.modulemap"})
-        self.library(archive, f"{library}/libfalcon.a", "fat")
+        """Each library of the XCFramework: its objects' machines, platforms and minimum versions."""
+        required = {"CFalcon.xcframework/Info.plist"}
+        for identifier, expected in XCFRAMEWORK_OBJECTS.items():
+            library = f"CFalcon.xcframework/{identifier}"
+            required |= {f"{library}/libfalcon.a", f"{library}/Headers/falcon.h", f"{library}/Headers/module.modulemap"}
+            data = archive.files.get(f"{library}/libfalcon.a")
+            if data is None:
+                continue
+            found = {(machine(item), *(build_version(item) or (0, "none"))) for item in objects(data)}
+            if found != expected:
+                self.error(f"{archive.path.name}: {identifier}/libfalcon.a has (machine, platform, minimum) "
+                           f"{sorted(found)}, expected {sorted(expected)}")
+            if archive.files.get(f"{library}/Headers/falcon.h") != (ROOT / "include/falcon.h").read_bytes():
+                self.error(f"{archive.path.name}: {identifier}/Headers/falcon.h differs from the repository's")
+        self.entries(archive, required)
+        if archive.files.get("CFalcon.xcframework/Info.plist", b"").decode() != xcframework_plist():
+            self.error(f"{archive.path.name}: Info.plist differs from the one scripts/package writes")
 
     def run(self) -> None:
         present = {path.name for path in self.out.iterdir() if path.is_file()} - {"SHA256SUMS"}
