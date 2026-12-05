@@ -10,6 +10,7 @@
   .axis { stroke: #b3b3b3; stroke-width: 1; }
   .bar { fill: #257de0; }
   .bar.reference { fill: #6a4ce2; }
+  .break { stroke: #ffffff; stroke-width: 3; }
   @media (prefers-color-scheme: dark) {
     .surface { fill: #191919; }
     .title, .panel, .name { fill: #efefef; }
@@ -18,6 +19,7 @@
     .axis { stroke: #555555; }
     .bar { fill: #338ced; }
     .bar.reference { fill: #9887ef; }
+    .break { stroke: #191919; }
   }
 </style>
 <rect class="surface" width="920" height="414" rx="6"/>

@@ -1,0 +1,59 @@
+{
+  "machine": "apple-m4-pro-macos-arm64",
+  "cpu": "Apple M4 Pro",
+  "cores": {
+    "logical": 12,
+    "performance": 8,
+    "efficiency": 4
+  },
+  "arch": "arm64",
+  "os": "macOS 15.3",
+  "kernel": "24.3.0",
+  "commit": "db7c1e5625fc",
+  "date": "2026-12-05T11:46:13Z",
+  "load_average_before": [
+    9.31,
+    10.5,
+    9.82
+  ],
+  "load_average_after": [
+    8.37,
+    8.27,
+    8.72
+  ],
+  "ci": false,
+  "runner": null,
+  "arguments": {
+    "params": "all",
+    "iterations": 30,
+    "warmup": 10,
+    "copies": 40,
+    "pin": null
+  },
+  "harnesses": [
+    "zig",
+    "zig-unhardened",
+    "fn-dsa",
+    "falcon-ref",
+    "falcon-ref-tree",
+    "pqclean-clean",
+    "pqclean-padded-clean",
+    "pqclean-aarch64",
+    "pqclean-padded-aarch64",
+    "liboqs",
+    "liboqs-padded"
+  ],
+  "versions": {
+    "zig": "0.15.2",
+    "cc": "Apple clang version 16.0.0 (clang-1600.0.26.6)",
+    "rustc": "rustc 1.96.0-nightly (e0e95a718 2026-04-04)",
+    "cmake": "4.5.1"
+  },
+  "implementations": {
+    "fn-dsa": "crates.io fn-dsa 0.4.0, RUSTFLAGS -C target-cpu=native",
+    "pqclean": "https://github.com/PQClean/PQClean 0586a824fc0d49df0b6b6e9179d8d15d06d0974f",
+    "liboqs": "https://github.com/open-quantum-safe/liboqs 0.16.0 (5a1a854b0dc9f2141bdc771c555ee60c37950183), OQS_DIST_BUILD=OFF, OQS_OPT_TARGET=auto",
+    "falcon-ref": "https://falcon-sign.info/Falcon-impl-20211101.zip sha256 d9f982bd825b9903b57b686d6d26018dac173a1dff09f224cc39302f9d85a595",
+    "c_flags": "-O3 -mcpu=native"
+  }
+}
