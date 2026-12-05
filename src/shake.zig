@@ -1,6 +1,6 @@
-//! SHAKE256 (FIPS 202) with the Keccak-f[1600] permutation of std, or, on aarch64 with the SHA3
-//! extension (EOR3, RAX1, XAR, BCAX), a permutation on NEON registers that LLVM maps onto those
-//! instructions: about 15% faster per permutation on Apple M1.
+//! SHAKE256 (FIPS 202): on aarch64 with the SHA3 extension (EOR3, RAX1, XAR, BCAX), a sponge over
+//! a permutation on NEON registers that LLVM maps onto those instructions, about 15% faster per
+//! permutation on Apple M1; elsewhere the one of std.
 const std = @import("std");
 const builtin = @import("builtin");
 
@@ -67,28 +67,31 @@ fn permute(state: *[lanes]u64) void {
     state.* = keccak.st;
 }
 
-pub const Shake256 = struct {
+pub const Shake256 = if (use_sha3_extension) Sponge else std.crypto.hash.sha3.Shake256;
+
+/// The sponge of SHAKE256 over `permute`; tested against std on every target.
+const Sponge = struct {
     state: [lanes]u64,
     /// Bytes absorbed into, or squeezed from, the current block.
     offset: usize,
     squeezing: bool,
 
-    pub fn init(options: struct {}) Shake256 {
+    pub fn init(options: struct {}) Sponge {
         _ = options;
         return .{ .state = @splat(0), .offset = 0, .squeezing = false };
     }
 
-    inline fn xorByte(self: *Shake256, index: usize, byte: u8) void {
+    inline fn xorByte(self: *Sponge, index: usize, byte: u8) void {
         std.debug.assert(index < rate);
         self.state[index / 8] ^= @as(u64, byte) << @intCast(8 * (index % 8));
     }
 
-    inline fn stateByte(self: *const Shake256, index: usize) u8 {
+    inline fn stateByte(self: *const Sponge, index: usize) u8 {
         std.debug.assert(index < rate);
         return @truncate(self.state[index / 8] >> @intCast(8 * (index % 8)));
     }
 
-    pub fn update(self: *Shake256, bytes: []const u8) void {
+    pub fn update(self: *Sponge, bytes: []const u8) void {
         std.debug.assert(!self.squeezing);
         var input = bytes;
         while (self.offset % 8 != 0 and input.len > 0) {
@@ -114,12 +117,12 @@ pub const Shake256 = struct {
         std.debug.assert(self.offset < rate);
     }
 
-    fn absorbed(self: *Shake256) void {
+    fn absorbed(self: *Sponge) void {
         permute(&self.state);
         self.offset = 0;
     }
 
-    pub fn squeeze(self: *Shake256, out: []u8) void {
+    pub fn squeeze(self: *Sponge, out: []u8) void {
         if (!self.squeezing) {
             self.xorByte(self.offset, domain_padding);
             self.xorByte(rate - 1, final_padding);
@@ -156,7 +159,7 @@ test "SHAKE256 matches std for every split of input and output" {
     const lengths = [_]usize{ 0, 1, 7, 8, 9, 135, 136, 137, 272, 300, 700 };
     for (lengths) |length| {
         for ([_]usize{ 1, 3, 8, 64, 136, 1000 }) |chunk| {
-            var mine = Shake256.init(.{});
+            var mine = Sponge.init(.{});
             var reference = std.crypto.hash.sha3.Shake256.init(.{});
             var start: usize = 0;
             while (start < length) : (start += chunk) {
