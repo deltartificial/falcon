@@ -108,26 +108,90 @@ inline fn gaussian0(bytes: *const [gaussian_bytes]u8) struct { z0: i32, bit: i32
     return .{ .z0 = @intCast(@reduce(.Add, carry)), .bit = bit };
 }
 
-/// Threshold for a Bernoulli bit of probability ccs*exp(-x), x >= 0: the bit is set when the
-/// next 8 bytes, read big-endian, are below it.
-inline fn bernoulliThreshold(x: f64, ccs: f64) u64 {
+/// x = s*log(2) + r with 0 <= r < log(2) for x >= 0; the Bernoulli threshold is scaled down by
+/// 2^shift, shift = min(s, 63).
+const Reduced = struct { r: f64, shift: u6 };
+
+inline fn reduce(x: f64) Reduced {
     const s = flr.trunc(x * inverse_log2);
     const r = x - flr.fromInt(s) * log2;
     const sw: u32 = @truncate(@as(u64, @bitCast(s)));
-    const shift: u6 = @intCast((sw | ((63 -% sw) >> 16)) & 63);
-    return ((flr.expmP63(r, ccs) << 1) -% 1) >> shift;
+    return .{ .r = r, .shift = @intCast((sw | ((63 -% sw) >> 16)) & 63) };
+}
+
+/// Threshold for a Bernoulli bit of probability ccs*exp(-x), x >= 0: the bit is set when the
+/// next 8 bytes, read big-endian, are below it.
+inline fn bernoulliThreshold(reduced: Reduced, ccs: f64) u64 {
+    return ((flr.expmP63(reduced.r, ccs) << 1) -% 1) >> reduced.shift;
+}
+
+/// Taylor coefficients 1/k! of exp, k = 0 to `exp_degree`.
+const exp_degree = 11;
+const exp_coefficients = blk: {
+    var coefficients: [exp_degree + 1]f64 = undefined;
+    var factorial: f64 = 1;
+    for (&coefficients, 0..) |*coefficient, k| {
+        if (k > 0) factorial *= k;
+        coefficient.* = 1.0 / factorial;
+    }
+    break :blk coefficients;
+};
+/// Half-width, in units of the threshold's top byte, of the interval known to hold the exact
+/// threshold over 2^56. The estimate is within 2^-31 of the threshold's top-byte value: Taylor to
+/// degree 11 on [0, log(2)) (2^-31 relative, below 256), the reference's own polynomial within
+/// 2^-50 of exp, and f64 rounding.
+const top_byte_margin: f64 = 1.0 / 1048576.0;
+
+/// exp(-r) for 0 <= r < log(2), by Estrin's scheme, within 2^-31 relative.
+inline fn expNegative(r: f64) f64 {
+    const a = -r;
+    const c = exp_coefficients;
+    const a2 = a * a;
+    const a4 = a2 * a2;
+    const a8 = a4 * a4;
+    const low = (c[0] + c[1] * a) + a2 * (c[2] + c[3] * a);
+    const middle = (c[4] + c[5] * a) + a2 * (c[6] + c[7] * a);
+    const high = (c[8] + c[9] * a) + a2 * (c[10] + c[11] * a);
+    return low + a4 * middle + a8 * high;
+}
+
+/// The top byte of `bernoulliThreshold`, when an f64 estimate decides it: null when r is out
+/// of range (or NaN) or the estimate is within `top_byte_margin` of a byte boundary.
+inline fn thresholdTopByte(reduced: Reduced, ccs: f64) ?u64 {
+    if (!(reduced.r >= 0 and reduced.r < log2)) return null;
+    const scale: f64 = @bitCast(@as(u64, 1023 + 8 - @as(u64, reduced.shift)) << 52);
+    const estimate = (ccs * expNegative(reduced.r)) * scale;
+    const low = @max(estimate - top_byte_margin, 0);
+    const high = estimate + top_byte_margin;
+    if (!(estimate >= 0 and high < 256)) return null;
+    const top: u64 = @intFromFloat(low);
+    if (top != @as(u64, @intFromFloat(high))) return null;
+    return top;
 }
 
 /// One rejection attempt on the bytes at its offset. The Bernoulli bytes are compared from the
 /// first and the attempt ends at the first that differs from the threshold, as a byte-wise read.
+/// When the first drawn byte differs from the threshold's top byte, as estimated in f64, that
+/// byte decides; otherwise the exact threshold does.
 inline fn attempt(bytes: *const [attempt_bytes_max]u8, r: f64, dss: f64, ccs: f64) Attempt {
     const sample = gaussian0(bytes[0..gaussian_bytes]);
     const z = sample.bit + ((sample.bit << 1) - 1) * sample.z0;
     const d = flr.fromInt(z) - r;
     var x = (d * d) * dss;
     x -= flr.fromInt(sample.z0 * sample.z0) * inverse_two_sigma0_squared;
-    const threshold = bernoulliThreshold(x, ccs);
+    const reduced = reduce(x);
     const drawn = std.mem.readInt(u64, bytes[gaussian_bytes..attempt_bytes_max], .big);
+    const drawn_top = drawn >> 56;
+    if (thresholdTopByte(reduced, ccs)) |top| {
+        if (drawn_top != top) return .{ .accepted = drawn_top < top, .z = z, .length = gaussian_bytes + 1 };
+    }
+    return exactAttempt(reduced, ccs, drawn, z);
+}
+
+/// The attempt decided by the exact threshold: 1 in about 128.
+noinline fn exactAttempt(reduced: Reduced, ccs: f64, drawn: u64, z: i32) Attempt {
+    @branchHint(.unlikely);
+    const threshold = bernoulliThreshold(reduced, ccs);
     const equal_bytes: usize = @clz(drawn ^ threshold) >> 3;
     return .{
         .accepted = drawn < threshold,
@@ -317,6 +381,25 @@ const ReferenceSampler = struct {
         return false;
     }
 };
+
+test "the estimated top byte of the threshold is the exact one" {
+    var random = std.Random.DefaultPrng.init(206);
+    var decided: usize = 0;
+    const count = 2_000_000;
+    for (0..count) |index| {
+        const x = if (index % 4 == 0) random.random().float(f64) * log2 else random.random().float(f64) * 48.0;
+        const ccs = 0.5 + random.random().float(f64) * 0.5;
+        const reduced = reduce(x);
+        const exact = bernoulliThreshold(reduced, ccs) >> 56;
+        if (thresholdTopByte(reduced, ccs)) |top| {
+            try std.testing.expectEqual(exact, top);
+            decided += 1;
+        }
+    }
+    try std.testing.expect(decided > count - count / 1000);
+    try std.testing.expect(thresholdTopByte(reduce(-0.25), 1.0) == null);
+    try std.testing.expect(thresholdTopByte(reduce(std.math.nan(f64)), 1.0) == null);
+}
 
 test "samples and stream use match the one-attempt-at-a-time sampler" {
     var sampler = Sampler.init(9, "sampler");
