@@ -11,6 +11,7 @@ pub const verify = @import("verify.zig");
 /// Fault injection, present only when built with `fault_options.enabled` (tests and `dst/`).
 pub const fault = if (@import("fault_options").enabled) @import("fault.zig") else struct {};
 pub const batch = @import("batch.zig");
+const shake = @import("shake.zig");
 
 pub const HashIdentifier = hash.HashIdentifier;
 pub const KeygenScratch = keygen.Scratch;
@@ -29,6 +30,7 @@ pub const signatureSize = params.signatureSize;
 
 test {
     std.testing.refAllDecls(@This());
+    _ = shake;
 }
 
 const known_answers = @embedFile("vectors/kat.txt");

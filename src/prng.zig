@@ -1,5 +1,5 @@
 const std = @import("std");
-const Shake256 = std.crypto.hash.sha3.Shake256;
+const Shake256 = @import("shake.zig").Shake256;
 
 /// SHAKE256 output stream, squeezed several blocks at a time.
 pub const Prng = struct {
@@ -109,7 +109,7 @@ test "the stream does not depend on how it is read" {
         const expected = std.mem.readInt(u64, bytes[index * 8 ..][0..8], .little);
         try std.testing.expectEqual(expected, words_reader.nextU64());
     }
-    var shake = Shake256.init(.{});
+    var shake = std.crypto.hash.sha3.Shake256.init(.{});
     shake.update("seed");
     var reference: [8 * 400]u8 = undefined;
     shake.squeeze(&reference);

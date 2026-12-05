@@ -130,7 +130,86 @@ pub fn compressedEncode(s: []const i16, out: []u8) bool {
     return true;
 }
 
+/// Bits of a coefficient before its unary part: the sign, then the 7 low bits of the magnitude.
+const low_part_bits = 8;
+/// Longest unary part of a coefficient within the bound, terminator included: 840 >> 7 zeros.
+const unary_bits_max = (coefficient_bound >> 7) + 1;
+/// Caps the run of zeros at unary_bits_max: any longer run is already over the bound.
+const unary_stop: u8 = 1 << unary_bits_max;
+
+/// Bits of the stream, least significant first, read from `in` up to 8 bytes at a time. Bits of
+/// `bits` above `count` are the next bits of the stream too (or zero past its end).
+/// Coefficients decoded from one load: each takes at most 16 bits, and a 64-bit window holds
+/// 57 from any bit offset in its first byte.
+const group_size = 3;
+const window_bytes = 8;
+const coefficient_bits_max = 16;
+
+comptime {
+    std.debug.assert(low_part_bits + unary_bits_max + 1 <= coefficient_bits_max);
+    std.debug.assert(group_size * coefficient_bits_max <= 8 * window_bytes - 7);
+}
+
+/// The 64 bits of `in` from byte `byte`, least significant first, zero past the end.
+inline fn loadWindow(in: []const u8, byte: usize) u64 {
+    if (byte + window_bytes <= in.len) return std.mem.readInt(u64, in[byte..][0..window_bytes], .little);
+    var window: u64 = 0;
+    for (0..window_bytes) |index| {
+        if (byte + index < in.len) window |= @as(u64, in[byte + index]) << @intCast(8 * index);
+    }
+    return window;
+}
+
+/// One coefficient from the low bits of `window`, which it consumes; nonzero if out of bounds or
+/// a negative zero.
+inline fn decodeCoefficient(window: *u64, position: *usize, coefficient: *i16) u32 {
+    const low: u32 = @as(u8, @truncate(window.*));
+    const sign = low & 1;
+    const unary_window = @as(u8, @truncate(window.* >> low_part_bits)) | unary_stop;
+    const zeros: u32 = @ctz(unary_window);
+    const magnitude = (low >> 1) + (zeros << 7);
+    const used = low_part_bits + zeros + 1;
+    window.* >>= @intCast(used);
+    position.* += used;
+    const sign_word = 0 -% sign;
+    coefficient.* = @bitCast(@as(u16, @truncate((magnitude ^ sign_word) -% sign_word)));
+    return @intFromBool(magnitude > coefficient_bound) | (sign & @intFromBool(magnitude == 0));
+}
+
+/// Decode a compressed s2 into `v`: per coefficient the sign, 7 low bits, then the high bits in
+/// unary (zeros, then a one), least significant bit first. False for a magnitude above the bound,
+/// a negative zero, a stream that ends too soon, or a nonzero bit after the last coefficient.
 pub fn compressedDecode(in: []const u8, v: []i16) bool {
+    const bits_total = 8 * in.len;
+    var position: usize = 0;
+    var invalid: u32 = 0;
+    var start: usize = 0;
+    while (start + group_size <= v.len) : (start += group_size) {
+        var window = loadWindow(in, position >> 3) >> @intCast(position & 7);
+        inline for (v[start..][0..group_size]) |*coefficient| {
+            invalid |= decodeCoefficient(&window, &position, coefficient);
+        }
+        if (position > bits_total) return false;
+    }
+    if (start < v.len) {
+        var window = loadWindow(in, position >> 3) >> @intCast(position & 7);
+        for (v[start..]) |*coefficient| invalid |= decodeCoefficient(&window, &position, coefficient);
+        if (position > bits_total) return false;
+    }
+    if (invalid != 0) return false;
+    const used_bytes = (position + 7) >> 3;
+    if (position & 7 != 0) {
+        const last = in[used_bytes - 1] >> @intCast(position & 7);
+        if (last != 0) return false;
+    }
+    for (in[used_bytes..]) |byte| {
+        if (byte != 0) return false;
+    }
+    return true;
+}
+
+/// The byte-at-a-time decoder the fast one is tested against.
+fn compressedDecodeReference(in: []const u8, v: []i16) bool {
     var read: usize = 0;
     var accumulator: u32 = 0;
     var accumulated: u5 = 0;
@@ -190,6 +269,39 @@ test "compressed round trip and bound" {
     try std.testing.expectEqualSlices(i16, &values, &decoded);
     values[3] = coefficient_bound + 1;
     try std.testing.expect(!compressedEncode(&values, &bytes));
+}
+
+test "the compressed decoder agrees with the byte-at-a-time one" {
+    var values: [1024]i16 = undefined;
+    var bytes: [1500]u8 = undefined;
+    var fast: [1024]i16 = undefined;
+    var reference: [1024]i16 = undefined;
+    var prng = std.Random.DefaultPrng.init(206);
+    const random = prng.random();
+    var accepted: usize = 0;
+    for (0..20_000) |round| {
+        const n: usize = @as(usize, 4) << @intCast(round % 9);
+        const length = random.intRangeAtMost(usize, n, @min(bytes.len, 2 * n + 16));
+        const spread = random.intRangeAtMost(i16, 1, coefficient_bound + 3);
+        for (values[0..n]) |*value| value.* = @intCast(std.math.clamp(random.intRangeAtMost(i16, -spread, spread), -coefficient_bound, coefficient_bound));
+        const encoded = compressedEncode(values[0..n], bytes[0..length]);
+        if (!encoded) random.bytes(bytes[0..length]);
+        switch (round % 4) {
+            0 => {},
+            1 => bytes[random.uintLessThan(usize, length)] ^= @as(u8, 1) << random.int(u3),
+            2 => bytes[random.uintLessThan(usize, length)] = random.int(u8),
+            else => if (random.boolean()) {
+                bytes[length - 1] |= 1;
+            },
+        }
+        const expected = compressedDecodeReference(bytes[0..length], reference[0..n]);
+        try std.testing.expectEqual(expected, compressedDecode(bytes[0..length], fast[0..n]));
+        if (expected) {
+            try std.testing.expectEqualSlices(i16, reference[0..n], fast[0..n]);
+            accepted += 1;
+        }
+    }
+    try std.testing.expect(accepted > 1000);
 }
 
 test "trim round trip" {

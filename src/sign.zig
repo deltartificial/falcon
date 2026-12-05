@@ -9,7 +9,7 @@ const flr = @import("sign/flr.zig");
 const fft = @import("sign/fft.zig");
 const Sampler = @import("sign/sampler.zig").Sampler;
 
-const Shake256 = std.crypto.hash.sha3.Shake256;
+const Shake256 = @import("shake.zig").Shake256;
 
 pub const randomness_size: usize = 40;
 const hashed_signing_key_size: usize = 40;

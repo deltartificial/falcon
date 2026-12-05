@@ -1,7 +1,7 @@
 const std = @import("std");
 const params = @import("params.zig");
 
-pub const Shake256 = std.crypto.hash.sha3.Shake256;
+pub const Shake256 = @import("shake.zig").Shake256;
 
 pub const HashIdentifier = struct {
     oid: []const u8,
