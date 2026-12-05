@@ -18,6 +18,10 @@ The same keys and signatures, byte for byte, on x86_64 and arm64, Linux, macOS a
 and without AVX and FMA: the fixed vectors of `vectors/` and fresh ones from the `fn-dsa`
 reference crate at every push ([vectors/README.md](vectors/README.md#random-seed-vectors)).
 
+Signing time does not depend on the key as far as dudect sees: |t| = 1.3 (Falcon-512) and 1.4
+(Falcon-1024) over a million signatures, against 20.9 for a planted leak of 0.3 %
+([docs/TIMING.md](docs/TIMING.md)). A statistical test, not a proof.
+
 ## License
 
 Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.

@@ -1,0 +1,55 @@
+name: timing
+
+# dudect on signing (tools/dudect.zig, docs/TIMING.md): one fixed key against a pool of other
+# keys, Welch's t-test on the timings, on x86_64 and arm64. The control run adds a deliberate
+# key-dependent delay and must be flagged, so a pass is not a harness that sees nothing.
+# Shared runners are noisy: noise lowers |t| (a missed leak), it does not raise it, since the
+# classes are interleaved at random. Not a gate: check-success does not depend on it.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - .github/workflows/timing.yml
+      - build.zig
+      - src/**
+      - tools/dudect.zig
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  ZIG_VERSION: 0.15.2
+
+jobs:
+  dudect:
+    name: dudect (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: ${{ env.ZIG_VERSION }}
+          cache-key: timing
+      - name: Fresh local Zig cache
+        run: echo "ZIG_LOCAL_CACHE_DIR=$RUNNER_TEMP/zig-local-cache" >>"$GITHUB_ENV"
+      - name: CPU
+        run: (grep -m1 '^model name' /proc/cpuinfo || sysctl -n machdep.cpu.brand_string || true) 2>/dev/null
+      - name: control (must be flagged)
+        run: zig build dudect -- --logn 9 --measurements 50000 --control
+      - name: Falcon-512
+        run: zig build dudect -- --logn 9 --measurements 300000
+      - name: Falcon-1024
+        run: zig build dudect -- --logn 10 --measurements 200000
