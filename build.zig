@@ -30,6 +30,7 @@ pub fn build(b: *std.Build) void {
     addBench(b, module, target);
     addBenchBatch(b, module, target);
     addBenchHarness(b, module, target);
+    addDudect(b, target);
     addVectors(b, module, target, optimize);
     addFfi(b, module, target, optimize);
     addWasm(b);
@@ -122,6 +123,28 @@ fn addBenchHarness(b: *std.Build, module: *std.Build.Module, target: std.Build.R
         const harness = b.addExecutable(.{ .name = variant.name, .root_module = harness_module });
         step.dependOn(&b.addInstallArtifact(harness, .{}).step);
     }
+}
+
+/// `zig build dudect -- [--logn 9|10] [--measurements N] [--control]`: the timing test of
+/// `tools/dudect.zig`, against a ReleaseFast instance of the library whatever `-Doptimize` is.
+fn addDudect(b: *std.Build, target: std.Build.ResolvedTarget) void {
+    const falcon = b.createModule(.{
+        .root_source_file = b.path("src/root.zig"),
+        .target = target,
+        .optimize = .ReleaseFast,
+    });
+    falcon.addOptions("fault_options", faultOptions(b, false));
+    const dudect_module = b.createModule(.{
+        .root_source_file = b.path("tools/dudect.zig"),
+        .target = target,
+        .optimize = .ReleaseFast,
+        .imports = &.{.{ .name = "falcon", .module = falcon }},
+    });
+    const dudect = b.addExecutable(.{ .name = "dudect", .root_module = dudect_module });
+    const run = b.addRunArtifact(dudect);
+    if (b.args) |arguments| run.addArgs(arguments);
+    const step = b.step("dudect", "Test signing for timing leaks between keys with dudect (tools/dudect.zig)");
+    step.dependOn(&run.step);
 }
 
 fn addVectors(

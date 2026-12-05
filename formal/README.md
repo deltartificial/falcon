@@ -203,4 +203,4 @@ differ, and what is proved:
 * Trim encoding: tested only.
 * Key generation (NTRU solving, the Gaussian sampling of `f` and `g`), signing (fast Fourier
   sampling, floating point, the Gaussian sampler) and `bulk.txt` are not modelled.
-* Constant-time behaviour, memory safety, and the C ABI.
+* Constant-time behaviour (tested statistically only: `docs/TIMING.md`), memory safety, and the C ABI.
