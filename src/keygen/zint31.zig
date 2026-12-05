@@ -141,7 +141,7 @@ fn rebuildLanes(comptime width: usize, xq: []u32, i: usize, n: usize, prime: mp.
     const modulus: Words = @splat(prime.p);
     const xp: Words = xq[i * n ..][0..width].*;
     var xr: Words = undefined;
-    if (width == mp.lanes) {
+    if (width >= mp.lanes) {
         xr = modSmallUnsignedLanes(width, xq, i, n, prime.p, prime.p0i, prime.r2);
     } else {
         inline for (0..width) |lane| xr[lane] = modSmallUnsigned(xq[lane..], i, n, prime.p, prime.p0i, prime.r2);
@@ -166,6 +166,7 @@ pub fn rebuildCrt(xx: []u32, xlen: usize, n: usize, num_sets: usize, normalize_s
         for (0..num_sets) |set_index| {
             const set_base = set_index * n * xlen;
             var k: usize = 0;
+            while (k + 2 * mp.lanes <= n) : (k += 2 * mp.lanes) rebuildLanes(2 * mp.lanes, xx[set_base + k ..], i, n, prime, tmp[0..i]);
             while (k + mp.lanes <= n) : (k += mp.lanes) rebuildLanes(mp.lanes, xx[set_base + k ..], i, n, prime, tmp[0..i]);
             while (k + 4 <= n) : (k += 4) rebuildLanes(4, xx[set_base + k ..], i, n, prime, tmp[0..i]);
             while (k + 2 <= n) : (k += 2) rebuildLanes(2, xx[set_base + k ..], i, n, prime, tmp[0..i]);
