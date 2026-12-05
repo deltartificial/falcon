@@ -1,4 +1,5 @@
 const std = @import("std");
+const bezout = @import("bezout.zig").bezout;
 const fxp = @import("fxp.zig");
 const mp = @import("mp31.zig");
 const poly = @import("poly.zig");
@@ -77,7 +78,7 @@ fn solveDeepest(logn: u32, f: []const i8, g: []const i8, tmp: []u32) bool {
     const fgp = tmp[2 * slen .. 4 * slen];
     const t1 = tmp[4 * slen ..];
     zint.rebuildCrt(fgp, slen, 1, 2, false, t1);
-    if (zint.bezout(gp_big, fp_big, fgp[0..slen], fgp[slen..], t1) != 0xFFFFFFFF) return false;
+    if (bezout(gp_big, fp_big, fgp[0..slen], fgp[slen..]) != 0xFFFFFFFF) return false;
     return zint.mulSmall(fp_big, q) == 0;
 }
 
