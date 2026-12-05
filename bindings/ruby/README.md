@@ -13,12 +13,17 @@ signing_key.sign(digest, hash_id: Falcon::HashId::SHA256, randomness: r) # pre-h
 
 items = [Falcon::BatchItem.new(verifying_key, signature, "message", "context")]
 Falcon.verify_batch(items, workers: 0) # [true], on every core, GVL released
+batch = Falcon::Batch.new(items)       # prepared once: batch.verify(workers: 0) is one native call
+signing_bytes, verifying_bytes = Falcon.keygen_encoded(seed, degree: 512) # encoded keys, not decoded
 ```
 
 `Falcon::SigningKey.new(bytes)` and `Falcon::VerifyingKey.new(bytes)` decode an encoded key
 (`#bytes` gives it back); `verify` returns `false` for a signature that does not verify and raises
 `Falcon::Error` (with its `status`) for a bad argument. A signing key is wiped by `clear` or when
-collected, and signs one signature at a time. Calls release the GVL.
+collected, and signs one signature at a time. Calls release the GVL. A `Falcon::Batch` copies the
+signatures, contexts and messages of its items into one native buffer and packs the C array of
+items once (`verify_batch` builds one for a single call); `keygen_encoded` returns the encoded keys
+of `keygen` without decoding them.
 
 ## Library
 
