@@ -21,6 +21,9 @@ Fast, zero-allocation FN-DSA (Falcon, FIPS 206) in Zig, std only.
 - `scripts/check` is the gate for every commit: tests in Debug, ReleaseSafe and ReleaseFast,
   cross-builds for x86_64 and aarch64, `zig fmt --check`, and (with cargo) vectors regenerated
   and diffed against `vectors/`.
+- `scripts/cbmc` (bounded model checking of the library emitted as C, `formal/cbmc/README.md`)
+  and `scripts/cpu-models` (the tests under QEMU with older and smaller CPU models, Linux only)
+  run as their own CI jobs.
 - `zig build bench -Doptimize=ReleaseFast` for timings. Performance commits carry before and after
   numbers with the CPU.
 - Commit messages: `type(scope): summary`, then why.
