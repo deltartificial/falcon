@@ -134,64 +134,75 @@ pub fn compressedEncode(s: []const i16, out: []u8) bool {
 const low_part_bits = 8;
 /// Longest unary part of a coefficient within the bound, terminator included: 840 >> 7 zeros.
 const unary_bits_max = (coefficient_bound >> 7) + 1;
-const coefficient_bits_max = low_part_bits + unary_bits_max;
+/// Caps the run of zeros at unary_bits_max: any longer run is already over the bound.
+const unary_stop: u8 = 1 << unary_bits_max;
 
 /// Bits of the stream, least significant first, read from `in` up to 8 bytes at a time. Bits of
 /// `bits` above `count` are the next bits of the stream too (or zero past its end).
-const BitReader = struct {
-    in: []const u8,
-    read: usize,
-    bits: u64,
-    count: u32,
+/// Coefficients decoded from one load: each takes at most 16 bits, and a 64-bit window holds
+/// 57 from any bit offset in its first byte.
+const group_size = 3;
+const window_bytes = 8;
+const coefficient_bits_max = 16;
 
-    /// Top up to at least 56 bits from 8 bytes of input, without a branch; needs 8 bytes left.
-    inline fn refillWord(self: *BitReader) void {
-        std.debug.assert(self.read + 8 <= self.in.len);
-        std.debug.assert(self.count < 64);
-        const word = std.mem.readInt(u64, self.in[self.read..][0..8], .little);
-        self.bits |= word << @intCast(self.count);
-        const bytes = (63 - self.count) >> 3;
-        self.read += bytes;
-        self.count += 8 * bytes;
-    }
+comptime {
+    std.debug.assert(low_part_bits + unary_bits_max + 1 <= coefficient_bits_max);
+    std.debug.assert(group_size * coefficient_bits_max <= 8 * window_bytes - 7);
+}
 
-    /// At least `coefficient_bits_max` bits available, or every byte read.
-    inline fn refill(self: *BitReader) void {
-        if (self.count >= coefficient_bits_max) return;
-        if (self.read + 8 <= self.in.len) return self.refillWord();
-        while (self.count + 8 < 64 and self.read < self.in.len) {
-            self.bits |= @as(u64, self.in[self.read]) << @intCast(self.count);
-            self.read += 1;
-            self.count += 8;
-        }
+/// The 64 bits of `in` from byte `byte`, least significant first, zero past the end.
+inline fn loadWindow(in: []const u8, byte: usize) u64 {
+    if (byte + window_bytes <= in.len) return std.mem.readInt(u64, in[byte..][0..window_bytes], .little);
+    var window: u64 = 0;
+    for (0..window_bytes) |index| {
+        if (byte + index < in.len) window |= @as(u64, in[byte + index]) << @intCast(8 * index);
     }
-};
+    return window;
+}
+
+/// One coefficient from the low bits of `window`, which it consumes; nonzero if out of bounds or
+/// a negative zero.
+inline fn decodeCoefficient(window: *u64, position: *usize, coefficient: *i16) u32 {
+    const low: u32 = @as(u8, @truncate(window.*));
+    const sign = low & 1;
+    const unary_window = @as(u8, @truncate(window.* >> low_part_bits)) | unary_stop;
+    const zeros: u32 = @ctz(unary_window);
+    const magnitude = (low >> 1) + (zeros << 7);
+    const used = low_part_bits + zeros + 1;
+    window.* >>= @intCast(used);
+    position.* += used;
+    const sign_word = 0 -% sign;
+    coefficient.* = @bitCast(@as(u16, @truncate((magnitude ^ sign_word) -% sign_word)));
+    return @intFromBool(magnitude > coefficient_bound) | (sign & @intFromBool(magnitude == 0));
+}
 
 /// Decode a compressed s2 into `v`: per coefficient the sign, 7 low bits, then the high bits in
 /// unary (zeros, then a one), least significant bit first. False for a magnitude above the bound,
 /// a negative zero, a stream that ends too soon, or a nonzero bit after the last coefficient.
 pub fn compressedDecode(in: []const u8, v: []i16) bool {
-    var reader: BitReader = .{ .in = in, .read = 0, .bits = 0, .count = 0 };
+    const bits_total = 8 * in.len;
+    var position: usize = 0;
     var invalid: u32 = 0;
-    for (v) |*coefficient| {
-        reader.refill();
-        const low = reader.bits & 0xFF;
-        const sign: u32 = @intCast(low & 1);
-        const zeros: u32 = @min(@ctz(reader.bits >> low_part_bits), unary_bits_max);
-        const magnitude: u32 = @as(u32, @intCast(low >> 1)) + (zeros << 7);
-        const used = low_part_bits + zeros + 1;
-        if (used > reader.count) return false;
-        invalid |= @intFromBool(magnitude > coefficient_bound);
-        invalid |= sign & @intFromBool(magnitude == 0);
-        reader.bits >>= @intCast(used);
-        reader.count -= used;
-        const sign_word = 0 -% sign;
-        coefficient.* = @bitCast(@as(u16, @truncate((magnitude ^ sign_word) -% sign_word)));
+    var start: usize = 0;
+    while (start + group_size <= v.len) : (start += group_size) {
+        var window = loadWindow(in, position >> 3) >> @intCast(position & 7);
+        inline for (v[start..][0..group_size]) |*coefficient| {
+            invalid |= decodeCoefficient(&window, &position, coefficient);
+        }
+        if (position > bits_total) return false;
+    }
+    if (start < v.len) {
+        var window = loadWindow(in, position >> 3) >> @intCast(position & 7);
+        for (v[start..]) |*coefficient| invalid |= decodeCoefficient(&window, &position, coefficient);
+        if (position > bits_total) return false;
     }
     if (invalid != 0) return false;
-    const remaining_mask = (@as(u64, 1) << @intCast(reader.count)) -% 1;
-    if (reader.bits & remaining_mask != 0) return false;
-    for (in[reader.read..]) |byte| {
+    const used_bytes = (position + 7) >> 3;
+    if (position & 7 != 0) {
+        const last = in[used_bytes - 1] >> @intCast(position & 7);
+        if (last != 0) return false;
+    }
+    for (in[used_bytes..]) |byte| {
         if (byte != 0) return false;
     }
     return true;
