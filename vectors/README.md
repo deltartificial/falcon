@@ -79,6 +79,12 @@ tools/ref/generate --random 10 1000 > random.txt     # logn, count, optional lab
 zig build vectors -Doptimize=ReleaseFast -- random.txt
 ```
 
+The `portability` workflow does this on every push to main: 2 000 new vectors per degree for
+Falcon-512 and Falcon-1024 (the label is the run, so the seeds change every run), generated once
+by fn-dsa on x86_64 Linux and checked on x86_64 and arm64 Linux, x86_64 and arm64 macOS and x86_64
+Windows, each with the native CPU and with the baseline CPU (x86_64 without AVX or FMA, arm64
+v8.0). Keys and signatures must be the same bytes everywhere, floating point included.
+
 Each line is `logn index seed randomness message digest`: SHAKE256(label || logn || index u32 LE)
 gives the 32-byte seed, 40 bytes of randomness and a 32-byte message; the key signs the message
 with an empty context, raw for an even index and SHA3-256 pre-hashed for an odd one; the digest is
