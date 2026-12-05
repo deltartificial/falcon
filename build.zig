@@ -59,6 +59,12 @@ fn addTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.built
     const tests = b.addTest(.{ .root_module = test_module });
     const step = b.step("test", "Run unit tests and KATs");
     step.dependOn(&b.addRunArtifact(tests).step);
+    const install = b.step("test-install", "Install the test binaries in zig-out/test, to run elsewhere (scripts/cpu-models)");
+    install.dependOn(&installTest(b, tests).step);
+}
+
+fn installTest(b: *std.Build, tests: *std.Build.Step.Compile) *std.Build.Step.InstallArtifact {
+    return b.addInstallArtifact(tests, .{ .dest_dir = .{ .override = .{ .custom = "test" } } });
 }
 
 fn addBench(b: *std.Build, module: *std.Build.Module, target: std.Build.ResolvedTarget) void {
@@ -312,6 +318,7 @@ fn addSimulation(
         .optimize = optimize,
         .imports = &.{.{ .name = "falcon", .module = module }},
     });
-    const fuzz_tests = b.addTest(.{ .root_module = fuzz_module });
+    const fuzz_tests = b.addTest(.{ .name = "fuzz", .root_module = fuzz_module });
     b.top_level_steps.get("test").?.step.dependOn(&b.addRunArtifact(fuzz_tests).step);
+    b.top_level_steps.get("test-install").?.step.dependOn(&installTest(b, fuzz_tests).step);
 }

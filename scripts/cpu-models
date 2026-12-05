@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# The test suite (unit tests, known answers, vectors, fuzz tests) compiled for several CPU models
+# and run under QEMU user mode with that model, so every @Vector code path the compiler picks for
+# an older or smaller CPU runs. The known-answer tests compare every key and signature with
+# vectors/: a pass means output bit-identical to the reference.
+#
+#   scripts/cpu-models            every model
+#   scripts/cpu-models NAME...    only these (see `models` below)
+#
+# Linux only (QEMU user mode): apt install qemu-user-static. OPTIMIZE (default ReleaseFast) and
+# ZIG can be set in the environment. The AVX-512 model is always built, and run natively when the
+# host has AVX-512 (QEMU's TCG does not emulate it).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+ZIG="${ZIG:-zig}"
+OPTIMIZE="${OPTIMIZE:-ReleaseFast}"
+
+if [ "$(uname -s)" != Linux ]; then
+    echo "scripts/cpu-models needs QEMU user mode, which runs on Linux only" >&2
+    exit 1
+fi
+
+# NAME ZIG-TARGET ZIG-CPU QEMU-CPU (native: run on the host, which must have the features)
+models=(
+    "x86-64-v1    x86_64-linux  x86_64          qemu64"
+    "nehalem      x86_64-linux  nehalem         Nehalem"
+    "sandybridge  x86_64-linux  sandybridge     SandyBridge"
+    "haswell      x86_64-linux  haswell         Haswell"
+    "avx512       x86_64-linux  x86_64_v4       native"
+    "cortex-a53   aarch64-linux cortex_a53      cortex-a53"
+    "cortex-a72   aarch64-linux cortex_a72      cortex-a72"
+    "neoverse-n1  aarch64-linux neoverse_n1     neoverse-n1"
+)
+
+qemu() {
+    local arch=$1 name
+    for name in "qemu-$arch-static" "qemu-$arch"; do
+        if command -v "$name" >/dev/null 2>&1; then
+            printf '%s' "$name"
+            return
+        fi
+    done
+    echo "qemu-$arch not found (apt install qemu-user-static)" >&2
+    exit 1
+}
+
+host_has_avx512() {
+    [ "$(uname -m)" = x86_64 ] || return 1
+    local flag
+    for flag in avx512f avx512bw avx512cd avx512dq avx512vl; do
+        grep -qw "$flag" /proc/cpuinfo || return 1
+    done
+}
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+log="$work/log"
+status=0
+selected=("$@")
+
+run_model() {
+    local name=$1 target=$2 cpu=$3 qemu_cpu=$4 prefix="$work/$1" runner binary start
+    start=$(date +%s)
+    if ! "$ZIG" build test-install -Dtarget="$target" -Dcpu="$cpu" -Doptimize="$OPTIMIZE" --prefix "$prefix" >"$log" 2>&1; then
+        printf 'red   %-44s build failed\n' "$name ($cpu)"
+        tail -n 40 "$log"
+        status=1
+        return
+    fi
+    if [ "$qemu_cpu" = native ]; then
+        if ! host_has_avx512; then
+            printf 'skip  %-44s built; not run: host without AVX-512, which QEMU does not emulate\n' "$name ($cpu)"
+            return
+        fi
+        runner=()
+    else
+        runner=("$(qemu "${target%%-*}")" -cpu "$qemu_cpu")
+    fi
+    for binary in "$prefix"/test/*; do
+        if ! "${runner[@]}" "$binary" >"$log" 2>&1; then
+            printf 'red   %-44s %s failed\n' "$name ($cpu)" "$(basename "$binary")"
+            tail -n 40 "$log"
+            status=1
+            return
+        fi
+    done
+    printf 'green %-44s %ss\n' "$name ($cpu, ${qemu_cpu})" "$(($(date +%s) - start))"
+}
+
+for model in "${models[@]}"; do
+    read -r name target cpu qemu_cpu <<<"$model"
+    if [ "${#selected[@]}" -gt 0 ]; then
+        case " ${selected[*]} " in
+        *" $name "*) ;;
+        *) continue ;;
+        esac
+    fi
+    run_model "$name" "$target" "$cpu" "$qemu_cpu"
+done
+exit "$status"
