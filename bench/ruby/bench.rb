@@ -1,4 +1,5 @@
-# The Ruby harness of docs/BENCH.md: the fiddle binding of bindings/ruby.
+# The Ruby harness of docs/BENCH.md: the fiddle binding of bindings/ruby. Key generation returns the
+# encoded keys (keygen_encoded); batch verification verifies a Batch prepared once.
 $LOAD_PATH.unshift(File.expand_path("../../bindings/ruby/lib", __dir__))
 require "fndsa"
 
@@ -76,7 +77,7 @@ def run(config, logn)
   emit(config, "keygen", logn, KEYGEN_BATCH, 1, sample(config) do
     start = now
     KEYGEN_BATCH.times do
-      Falcon.keygen(counter_bytes(32, counter), degree: degree)
+      Falcon.keygen_encoded(counter_bytes(32, counter), degree: degree)
       counter += 1
     end
     now - start
@@ -105,9 +106,10 @@ def run(config, logn)
     message = counter_bytes(8, index)
     Falcon::BatchItem.new(verifying_key, signing_key.sign(message, randomness: counter_bytes(40, index)), message)
   end
+  batch = Falcon::Batch.new(items)
   emit(config, "batch-verify", logn, BATCH_ITEMS, config[:threads], sample(config) do
     start = now
-    results = Falcon.verify_batch(items, workers: config[:threads])
+    results = batch.verify(workers: config[:threads])
     elapsed = now - start
     fail("batch-verify") unless results.all?
     elapsed

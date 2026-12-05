@@ -1,8 +1,8 @@
 package falconbench;
 
+import falcon.Batch;
 import falcon.BatchItem;
 import falcon.Degree;
-import falcon.Falcon;
 import falcon.HashId;
 import falcon.KeyPair;
 import falcon.Signature;
@@ -17,7 +17,10 @@ import java.util.List;
 import java.util.Locale;
 import java.util.function.LongSupplier;
 
-/** The Java harness of docs/BENCH.md: the JNI binding of bindings/java. */
+/**
+ * The Java harness of docs/BENCH.md: the JNI binding of bindings/java. Key generation returns the
+ * encoded keys (KeyPair.generateEncoded); batch verification verifies a Batch prepared once.
+ */
 public final class Main {
     static final int KEYGEN_BATCH = 1;
     static final int SIGN_BATCH = 16;
@@ -109,7 +112,7 @@ public final class Main {
         long[] counter = {0};
         emit("keygen", logn, KEYGEN_BATCH, 1, sample(() -> {
             long start = System.nanoTime();
-            for (int i = 0; i < KEYGEN_BATCH; i++) KeyPair.generate(degree, counterBytes(32, counter[0]++));
+            for (int i = 0; i < KEYGEN_BATCH; i++) KeyPair.generateEncoded(degree, counterBytes(32, counter[0]++));
             return System.nanoTime() - start;
         }), null);
 
@@ -138,9 +141,10 @@ public final class Main {
             byte[] message = counterBytes(8, i);
             items.add(new BatchItem(verifyingKey, signingKey.sign(message, EMPTY, HashId.RAW, counterBytes(40, i)), message));
         }
+        Batch batch = new Batch(items);
         emit("batch-verify", logn, BATCH_ITEMS, threads, sample(() -> {
             long start = System.nanoTime();
-            boolean[] results = Falcon.verifyBatch(items, threads);
+            boolean[] results = batch.verify(threads);
             long elapsed = System.nanoTime() - start;
             for (boolean valid : results) {
                 if (!valid) fail("batch-verify");

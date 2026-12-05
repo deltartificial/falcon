@@ -1,4 +1,5 @@
-// The Swift harness of docs/BENCH.md: the package of bindings/swift.
+// The Swift harness of docs/BENCH.md: the package of bindings/swift. Key generation returns the
+// encoded keys (generateEncoded); batch verification verifies a Batch prepared once.
 import Falcon
 #if canImport(Glibc)
 import Glibc
@@ -104,7 +105,7 @@ func run(_ logn: Int) throws {
     emit("keygen", logn, keygenBatch, 1, try sample {
         let start = clock.now
         for _ in 0..<keygenBatch {
-            _ = try SigningKey.generate(degree: degree, seed: counterBytes(32, counter))
+            _ = try SigningKey.generateEncoded(degree: degree, seed: counterBytes(32, counter))
             counter += 1
         }
         return nanoseconds(since: start)
@@ -136,9 +137,10 @@ func run(_ logn: Int) throws {
         let signature = try signingKey.sign(itemMessage, randomness: counterBytes(40, UInt64(index)))
         return BatchItem(key: verifyingKey, signature: signature, message: itemMessage)
     }
+    let batch = Batch(items)
     emit("batch-verify", logn, batchItems, threads, sample {
         let start = clock.now
-        let results = Falcon.verifyBatch(items, workers: threads)
+        let results = batch.verify(workers: threads)
         let elapsed = nanoseconds(since: start)
         if !results.allSatisfy({ $0 }) { fail("batch-verify") }
         return elapsed

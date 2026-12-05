@@ -1,4 +1,5 @@
-"""The Python harness of docs/BENCH.md: the ctypes package of bindings/python."""
+"""The Python harness of docs/BENCH.md: the ctypes package of bindings/python. Key generation
+returns the encoded keys (keygen_encoded); batch verification verifies a Batch prepared once."""
 
 import struct
 import sys
@@ -86,7 +87,7 @@ def run(config, logn):
     def keygen():
         start = perf_counter_ns()
         for _ in range(KEYGEN_BATCH):
-            fndsa.keygen(counter_bytes(32, counter[0]), degree)
+            fndsa.keygen_encoded(counter_bytes(32, counter[0]), degree)
             counter[0] += 1
         return perf_counter_ns() - start
 
@@ -120,10 +121,11 @@ def run(config, logn):
         message = counter_bytes(8, index)
         signature = signing_key.sign(message, randomness=counter_bytes(40, index))
         items.append(fndsa.BatchItem(verifying_key, signature, message))
+    prepared = fndsa.Batch(items)
 
     def batch():
         start = perf_counter_ns()
-        results = fndsa.verify_batch(items, workers=config["threads"])
+        results = prepared.verify(workers=config["threads"])
         elapsed = perf_counter_ns() - start
         if not all(results):
             fail("batch-verify")
