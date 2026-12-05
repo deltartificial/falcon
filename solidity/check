@@ -1,16 +1,21 @@
 #!/usr/bin/env bash
-# The Solidity verifier: generated sources up to date, forge fmt, then the tests, with the Zig
-# oracle (test/oracle) built first for their ffi calls. Needs zig, python3 and forge; forge
-# downloads solc 0.8.34 on first use.
+# The Solidity verifiers: generated sources and fixtures up to date, forge fmt, the tests (the
+# Zig oracle, test/oracle, built first for their ffi calls), gas against .gas-snapshot and
+# snapshots/ (any drift fails; snapshots/legacy with the legacy pipeline), the contracts of src/
+# within the code size limit, and the deploy script (in-process: both verifiers deployed and
+# checked on a signature). Needs zig, python3 and forge; forge downloads solc 0.8.34 on first use.
 set -euo pipefail
 cd "$(dirname "$0")"
 ZIG="${ZIG:-zig}"
 FORGE="${FORGE:-forge}"
 generated=$(mktemp -d)
 trap 'rm -rf "$generated"' EXIT
-python3 tools/generate.py "$generated"
+python3 script/keccak_yul.py "$generated/Shake256.sol"
+python3 script/ntt_tables.py "$generated/NTTTables.sol"
+python3 script/fixtures.py "$generated/fixtures"
 diff "$generated/Shake256.sol" src/Shake256.sol
-diff "$generated/FalconTables.sol" src/FalconTables.sol
+diff "$generated/NTTTables.sol" src/NTTTables.sol
+diff -r "$generated/fixtures" test/fixtures
 mkdir -p test/oracle/zig-out
 "$ZIG" build-exe -O ReleaseFast \
     --dep falcon -Mroot=test/oracle/oracle.zig \
@@ -19,4 +24,8 @@ mkdir -p test/oracle/zig-out
     --name oracle -femit-bin=test/oracle/zig-out/oracle
 "$ZIG" fmt --check test/oracle
 "$FORGE" fmt --check
-"$FORGE" test
+FORGE_SNAPSHOT_CHECK=true "$FORGE" test
+FORGE_SNAPSHOT_CHECK=true "$FORGE" snapshot --check --match-contract GasTest
+FOUNDRY_PROFILE=legacy FORGE_SNAPSHOT_CHECK=true "$FORGE" test --match-path test/Gas.t.sol
+"$FORGE" build --sizes --skip test --skip script
+"$FORGE" script script/Deploy.s.sol

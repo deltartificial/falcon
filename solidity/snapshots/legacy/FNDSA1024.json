@@ -1,0 +1,13 @@
+{
+  "ERC-7913 verify": "2306382",
+  "ERC-7913 verify, registered key": "1673394",
+  "library verify": "2306571",
+  "library verifyMemory": "2307279",
+  "register": "1122724",
+  "verify": "2306515",
+  "verify, registered key": "1673274",
+  "verifyMu": "2260747",
+  "verifyMu, registered key": "1627496",
+  "verifyPrehashSha256": "2352101",
+  "verifyPrehashed": "2351539"
+}

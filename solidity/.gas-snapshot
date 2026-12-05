@@ -1,0 +1,6 @@
+GasTest:testGas1024EncodedKey() (gas: 31983574)
+GasTest:testGas1024Phases() (gas: 8041258)
+GasTest:testGas1024Signed() (gas: 11222297)
+GasTest:testGas512EncodedKey() (gas: 19521365)
+GasTest:testGas512Phases() (gas: 5668744)
+GasTest:testGas512Signed() (gas: 7924999)
