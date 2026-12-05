@@ -2,7 +2,10 @@
 //!
 //! - `FALCON_LIB_DIR`: link the `libfalcon.a` of this directory instead of building it.
 //! - `FALCON_ZIG`: the zig binary (default `zig`).
+//! - `FALCON_ZIG_JOBS`: passed to zig as `-j<N>`, the most concurrent jobs.
 //! - `FALCON_ZIG_TARGET`: the Zig `-Dtarget` (default: mapped from the cargo target).
+//!
+//! The Zig sources are those of the repository (`../../..`), or of `zig/` in a packaged crate.
 //!
 //! The library is built for the target's baseline CPU, or for the host CPU when the rustflags
 //! carry `-C target-cpu=native`.
@@ -12,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn main() {
-    for name in ["FALCON_LIB_DIR", "FALCON_ZIG", "FALCON_ZIG_TARGET"] {
+    for name in ["FALCON_LIB_DIR", "FALCON_ZIG", "FALCON_ZIG_JOBS", "FALCON_ZIG_TARGET"] {
         println!("cargo:rerun-if-env-changed={name}");
     }
     let library_directory = match env::var_os("FALCON_LIB_DIR") {
@@ -31,8 +34,7 @@ fn main() {
 }
 
 fn build_with_zig() -> PathBuf {
-    let manifest = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap());
-    let root = manifest.join("../../..").canonicalize().unwrap();
+    let root = zig_sources();
     for path in ["build.zig", "build.zig.zon", "src", "include"] {
         println!("cargo:rerun-if-changed={}", root.join(path).display());
     }
@@ -56,6 +58,9 @@ fn build_with_zig() -> PathBuf {
     if native_cpu() {
         command.arg("-Dcpu=native");
     }
+    if let Some(jobs) = env::var("FALCON_ZIG_JOBS").ok().filter(|jobs| !jobs.is_empty()) {
+        command.arg(format!("-j{jobs}"));
+    }
     let status = command
         .status()
         .unwrap_or_else(|error| panic!("cannot run {zig} (set FALCON_ZIG): {error}"));
@@ -66,6 +71,18 @@ fn build_with_zig() -> PathBuf {
         "zig build did not install libfalcon.a"
     );
     library_directory
+}
+
+/// `zig/` of a packaged crate, else the root of the repository.
+fn zig_sources() -> PathBuf {
+    let manifest = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap());
+    let packaged = manifest.join("zig");
+    let root = if packaged.join("build.zig").exists() {
+        packaged
+    } else {
+        manifest.join("../../..")
+    };
+    root.canonicalize().unwrap()
 }
 
 /// Zig target for a cargo target triple.

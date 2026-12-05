@@ -33,11 +33,19 @@ rake bench
 rake native && gem build fndsa.gemspec   # bundles the library (zig build, FALCON_ZIG) into the gem
 ```
 
+`rake native` honours `FALCON_ZIG` (the zig binary), `FALCON_ZIG_JOBS` (zig's `-j`) and
+`FALCON_ZIG_TARGET` (a Zig `-Dtarget`, default this machine); `FALCON_GEM_PLATFORM` makes `gem
+build` write a platform gem. Releases ship platform gems built that way for x86_64-linux-gnu,
+aarch64-linux-gnu, x86_64-darwin, arm64-darwin and x64-mingw-ucrt (`gem install
+fndsa-<version>-<platform>.gem`), and no source gem: other platforms build from git as above.
+
 From git with Bundler, `gem "fndsa", git: "https://github.com/deltartificial/falcon", glob:
 "bindings/ruby/*.gemspec"` installs the Ruby files only: build the library with `zig build
 -Doptimize=ReleaseFast` (or download a release) and point `FALCON_LIBRARY` at it.
 
 ## Overhead
+
+Measured again with every binding in [docs/BINDINGS.md](../../docs/BINDINGS.md).
 
 `bench.rb` times the calls of [`bindings/bench.c`](../bench.c) (decoded keys, best of 5 rounds),
 in µs per call:

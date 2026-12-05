@@ -10,18 +10,27 @@ Rake::TestTask.new(:test) do |task|
   task.warning = true
 end
 
-desc "Build the shared library with Zig (FALCON_ZIG: the zig binary) into lib/ for packaging"
+# The library's file name on the operating system of a Zig target (or of this Ruby).
+def library_name(target)
+  system = target ? target.split("-")[1] : RUBY_PLATFORM
+  if system.start_with?("win") || system.include?("mingw") || system.include?("mswin") then "falcon.dll"
+  elsif system.start_with?("macos") || system.include?("darwin") then "libfalcon.dylib"
+  else "libfalcon.so"
+  end
+end
+
+desc "Build the shared library with Zig into lib/ for packaging (FALCON_ZIG: the zig binary, " \
+     "FALCON_ZIG_JOBS: zig's -j, FALCON_ZIG_TARGET: the Zig -Dtarget, default this machine)"
 task :native do
-  windows = Gem.win_platform?
-  name = if windows then "falcon.dll"
-         elsif RUBY_PLATFORM.include?("darwin") then "libfalcon.dylib"
-         else "libfalcon.so"
-         end
+  target = ENV["FALCON_ZIG_TARGET"].to_s.empty? ? nil : ENV["FALCON_ZIG_TARGET"]
+  name = library_name(target)
+  command = [ENV.fetch("FALCON_ZIG", "zig"), "build", "-Doptimize=ReleaseFast", "-Dcpu=baseline"]
+  command << "-Dtarget=#{target}" if target
+  command << "-j#{ENV['FALCON_ZIG_JOBS']}" unless ENV["FALCON_ZIG_JOBS"].to_s.empty?
+  FileUtils.rm_f(Dir[File.join(__dir__, "lib", "*.{so,dylib,dll}")])
   Dir.mktmpdir do |prefix|
-    Dir.chdir(ROOT) do
-      sh ENV.fetch("FALCON_ZIG", "zig"), "build", "-Doptimize=ReleaseFast", "-Dcpu=baseline", "--prefix", prefix
-    end
-    FileUtils.cp(File.join(prefix, windows ? "bin" : "lib", name), File.join(__dir__, "lib", name))
+    Dir.chdir(ROOT) { sh(*command, "--prefix", prefix) }
+    FileUtils.cp(File.join(prefix, name == "falcon.dll" ? "bin" : "lib", name), File.join(__dir__, "lib", name))
   end
 end
 

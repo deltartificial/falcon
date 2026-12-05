@@ -26,8 +26,10 @@ values, one per status code. Batch verification needs no copy: the inputs are pi
 
 ## Linking
 
-Inside this repository, `go generate` runs `zig build -Doptimize=ReleaseFast` at the root, and the
-package links `zig-out/lib/libfalcon.a` with `include/falcon.h`:
+Inside this repository, `go generate` runs `zig build -Doptimize=ReleaseFast` at the root
+(`zigbuild.go`; `FALCON_ZIG`: the zig binary, `FALCON_ZIG_JOBS`: zig's `-j`), and the package links
+`zig-out/lib/libfalcon.a` with `include/falcon.h`. From a clone, `replace` the module with its
+`bindings/go` after `go generate`:
 
 ```sh
 cd bindings/go
@@ -36,7 +38,8 @@ go test ./...           # -short skips the bulk vectors and Falcon-1024 known an
 go test -bench . -run '^$'
 ```
 
-Elsewhere (the module cache holds no Zig sources), build or download the library and use the
+Elsewhere (the module cache holds no Zig sources; releases tag the module `bindings/go/vX.Y.Z`),
+build the library or take the release's `falcon-<version>-<target>.tar.gz`, and use the
 `falcon_external` tag, which links `-lfalcon` from the cgo flags:
 
 ```sh
@@ -45,4 +48,4 @@ rm /opt/falcon/lib/libfalcon.so /opt/falcon/lib/libfalcon.dylib 2>/dev/null # li
 CGO_CFLAGS=-I/opt/falcon/include CGO_LDFLAGS=-L/opt/falcon/lib go build -tags falcon_external
 ```
 
-On Linux the package adds `-lm -lpthread`.
+On Linux the package adds `-lm -lpthread`. Overhead per call: [docs/BINDINGS.md](../../docs/BINDINGS.md).

@@ -2,7 +2,7 @@
 
 package falcon
 
-//go:generate zig build --build-file ../../build.zig -Doptimize=ReleaseFast
+//go:generate go run zigbuild.go
 
 // #cgo CFLAGS: -I${SRCDIR}/../../include
 // #cgo LDFLAGS: ${SRCDIR}/../../zig-out/lib/libfalcon.a

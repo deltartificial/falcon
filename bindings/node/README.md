@@ -22,7 +22,15 @@ it for each signature. `verify` returns `false` for a signature that does not ve
 is single-threaded.
 
 ```sh
-npm run build   # zig build wasm --prefix bindings/node: wasm/falcon.wasm
+npm run build   # zig build wasm into wasm/falcon.wasm (FALCON_ZIG, FALCON_ZIG_JOBS)
 npm test        # node:test against vectors/
 npm run bench
+npm pack        # falcon-wasm-<version>.tgz, as releases ship it
 ```
+
+`browser/index.html` runs key generation, signing, verification and the vectors of `vectors/`
+(keygen, verify, known answers) in a browser and shows the timings: serve the repository root and
+open `/bindings/node/browser/`. `npm run browser` does it in headless Chrome (an installed Google
+Chrome, or `CHROME`), through `playwright-core`, which this package does not depend on:
+`npm install --no-save playwright-core` first. CI runs it. WebAssembly against the native library:
+[docs/BINDINGS.md](../../docs/BINDINGS.md).

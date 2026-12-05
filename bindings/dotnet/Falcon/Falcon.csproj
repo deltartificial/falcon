@@ -9,9 +9,13 @@
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <NoWarn>$(NoWarn);CS1591</NoWarn>
     <PackageReadmeFile>README.md</PackageReadmeFile>
+    <RepositoryUrl>https://github.com/deltartificial/falcon</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
   </PropertyGroup>
   <!-- The native library of zig build (FalconNativeDir), copied next to the assemblies that
-       reference this project and packed as runtimes/$(FalconRid)/native/. -->
+       reference this project and packed as runtimes/$(FalconRid)/native/. With FalconRuntimesDir
+       (a directory of <rid>/native/<library>, as scripts/package dotnet lays it out) the package
+       carries every RID of it instead. -->
   <PropertyGroup>
     <FalconRoot>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..', '..', '..'))</FalconRoot>
     <FalconRid Condition="'$(FalconRid)' == ''">$(NETCoreSdkRuntimeIdentifier)</FalconRid>
@@ -22,15 +26,19 @@
     <FalconNativeDir Condition="'$(FalconNativeDir)' == ''">$(FalconRoot)zig-out/lib/</FalconNativeDir>
     <FalconNativeDir>$([MSBuild]::EnsureTrailingSlash('$(FalconNativeDir)'))</FalconNativeDir>
   </PropertyGroup>
-  <ItemGroup>
+  <ItemGroup Condition="'$(FalconRuntimesDir)' == ''">
     <None Include="$(FalconNativeDir)$(FalconNativeName)" Link="$(FalconNativeName)" Visible="false"
           CopyToOutputDirectory="PreserveNewest" Pack="true" PackagePath="runtimes/$(FalconRid)/native/" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(FalconRuntimesDir)' != ''">
+    <None Include="$([MSBuild]::EnsureTrailingSlash('$(FalconRuntimesDir)'))**/*" Visible="false"
+          Pack="true" PackagePath="runtimes/" />
   </ItemGroup>
   <ItemGroup>
     <None Include="../README.md" Pack="true" PackagePath="/" Visible="false" />
   </ItemGroup>
   <Target Name="FalconNativeLibrary" BeforeTargets="Build;Pack">
-    <Error Condition="!Exists('$(FalconNativeDir)$(FalconNativeName)')"
+    <Error Condition="'$(FalconRuntimesDir)' == '' and !Exists('$(FalconNativeDir)$(FalconNativeName)')"
            Text="$(FalconNativeDir)$(FalconNativeName) not found: run zig build -Doptimize=ReleaseFast at the repository root, or set FalconNativeDir." />
   </Target>
 </Project>

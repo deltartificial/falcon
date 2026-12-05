@@ -3,7 +3,8 @@
 #        scripts/version check       checks that every manifest carries it
 #        scripts/version set X.Y.Z   writes X.Y.Z into build.zig.zon and every manifest
 # build.zig.zon is the source of truth. The other manifests: the Rust workspace version
-# (bindings/rust/Cargo.toml) and its packages in bindings/rust/Cargo.lock, the Python project
+# (bindings/rust/Cargo.toml, with its falcon-sys dependency) and its packages in
+# bindings/rust/Cargo.lock, the Python project
 # (bindings/python/pyproject.toml), the Node package (bindings/node/package.json), the Gradle
 # build (bindings/java/gradle.properties), the gem (bindings/ruby/lib/fndsa/version.rb) and the
 # NuGet package (bindings/dotnet/Falcon/Falcon.csproj). The Go module and the Swift package have
@@ -26,6 +27,9 @@ zon_version() {
 workspace_version() {
     awk '/^\[/ { section = $0 } section == "[workspace.package]" && /^version = "/ {
         gsub(/^version = "|"$/, ""); print }' "$workspace"
+}
+sys_dependency_version() {
+    sed -n 's/^falcon-sys = { path = "falcon-sys", version = "=\([^"]*\)" }$/\1/p' "$workspace"
 }
 lock_version() {
     awk -v name="$1" '/^name = "/ { current = $3; gsub(/"/, "", current) }
@@ -68,6 +72,11 @@ check() {
     found=$(workspace_version)
     if [ "$found" != "$expected" ]; then
         echo "$workspace: workspace.package version '$found', $zon has '$expected'" >&2
+        status=1
+    fi
+    found=$(sys_dependency_version)
+    if [ "$found" != "$expected" ]; then
+        echo "$workspace: falcon-sys dependency version '$found', $zon has '$expected'" >&2
         status=1
     fi
     found=$(pyproject_version)
@@ -116,6 +125,8 @@ set_version() {
         -v version="$version"
     rewrite "$workspace" '/^\[/ { section = $0 }
         section == "[workspace.package]" && /^version = "/ { $0 = "version = \"" version "\"" }
+        /^falcon-sys = \{ path = "falcon-sys", version = "=[^"]*" \}$/ {
+            $0 = "falcon-sys = { path = \"falcon-sys\", version = \"=" version "\" }" }
         { print }' -v version="$version"
     rewrite "$pyproject" '/^\[/ { section = $0 }
         section == "[project]" && /^version = "/ { $0 = "version = \"" version "\"" }

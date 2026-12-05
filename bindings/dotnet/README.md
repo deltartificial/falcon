@@ -43,7 +43,13 @@ From git: clone the repository, build the library, and add
 `<ProjectReference Include="path/to/bindings/dotnet/Falcon/Falcon.csproj" />`, or pack into a
 local feed (`dotnet nuget add source ~/feed`) and reference `FnDsa`.
 
+`dotnet pack -p:FalconRuntimesDir=DIR` packs every `DIR/<rid>/native/<library>` instead of the one
+library of `FalconNativeDir`: the release's `FnDsa.<version>.nupkg` carries linux-x64, linux-arm64,
+osx-x64, osx-arm64 and win-x64, cross-compiled by Zig (`scripts/package dotnet`).
+
 ## Overhead
+
+Measured again with every binding in [docs/BINDINGS.md](../../docs/BINDINGS.md).
 
 `Falcon.Bench` times the calls of [`bindings/bench.c`](../bench.c) (decoded keys, best of 5
 rounds), alternated with it; microseconds per call.

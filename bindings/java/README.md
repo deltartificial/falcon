@@ -45,16 +45,24 @@ gradle test                     # JUnit against vectors/, from Java and Kotlin
 gradle :falcon:bench            # sign and verify, as bindings/bench.c
 gradle publishToMavenLocal      # io.github.deltartificial.falcon:falcon and :falcon-kotlin
 gradle build -PzigCpu=baseline  # a jar for any CPU of the architecture (default: native)
+gradle jar -PfalconPlatforms=linux-x86_64,linux-aarch64,macos-x86_64,macos-aarch64,windows-x86_64
 ```
+
+`FALCON_ZIG` names the zig binary and `FALCON_ZIG_JOBS` bounds its jobs (`-j`). With
+`-PfalconPlatforms`, Zig cross-compiles the shim and the library for each platform listed (baseline
+CPU, glibc 2.17, macOS 11.0) with the JDK's `jni.h` and the definitions of
+`falcon/src/main/c/cross/jni_md.h`, into one jar: the release's `falcon-java-<version>.jar`.
 
 From git, clone the repository and either publish to Maven Local as above or include the build in
 `settings.gradle.kts`: `includeBuild("path/to/falcon/bindings/java")`, then depend on
-`io.github.deltartificial.falcon:falcon:0.0.1` (or `falcon-kotlin`). A jar carries the library of
-the platform it was built on: build one per platform, or ship `falcon_jni` beside the application
-and pass `-Djava.library.path`. Java 22 and later warn on `System.load` unless the application
+`io.github.deltartificial.falcon:falcon:0.0.1` (or `falcon-kotlin`). A jar built without
+`-PfalconPlatforms` carries the library of the platform it was built on; the release's jar carries
+all five ([docs/BINDINGS.md](../../docs/BINDINGS.md)). Java 22 and later warn on `System.load` unless the application
 runs with `--enable-native-access=ALL-UNNAMED`.
 
 ## Overhead
+
+Measured again with every binding in [docs/BINDINGS.md](../../docs/BINDINGS.md).
 
 `gradle :falcon:bench` times the calls of [`bindings/bench.c`](../bench.c) (decoded keys,
 "message", empty context, raw; best of 5 rounds after a JIT warm-up), in µs per call:

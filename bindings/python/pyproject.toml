@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=69"]
+requires = ["setuptools>=70.1"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,6 +7,7 @@ name = "fndsa"
 version = "0.0.1"
 description = "FN-DSA (Falcon) signatures over the Zig library's C ABI, through ctypes"
 requires-python = ">=3.9"
+readme = "README.md"
 dependencies = []
 
 [tool.setuptools]

@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <link rel="icon" href="data:,">
+  <title>falcon-wasm browser check</title>
+  <style>
+    body { font: 14px/1.4 ui-monospace, monospace; margin: 2rem; }
+    table { border-collapse: collapse; }
+    td, th { padding: 0.2rem 1rem 0.2rem 0; text-align: left; }
+    .pass { color: #1a7f37; }
+    .fail { color: #cf222e; }
+  </style>
+</head>
+<body>
+  <h1>falcon-wasm in this browser</h1>
+  <p>Serve the repository root (<code>npm run browser</code> in <code>bindings/node</code>, or any
+    static server) and open <code>/bindings/node/browser/</code>, after <code>npm run build</code>.</p>
+  <p id="status">running</p>
+  <table>
+    <thead><tr><th>check</th><th>result</th><th>time</th></tr></thead>
+    <tbody id="results"></tbody>
+  </table>
+  <script type="module" src="check.js"></script>
+</body>
+</html>

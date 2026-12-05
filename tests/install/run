@@ -1,0 +1,294 @@
+#!/usr/bin/env bash
+# Installs one binding as a user would and runs the consumer of tests/install/consumer
+# (key generation, signing, verification, a rejected message) against it, in a temporary directory.
+#
+# Usage: tests/install/run BINDING                  from git: FALCON_GIT_URL at FALCON_GIT_REV
+#        tests/install/run BINDING --release DIR    from the release packages in DIR
+#
+# BINDING: rust, go, python, node, java, swift, ruby or dotnet. FALCON_GIT_URL defaults to this
+# repository (file://), FALCON_GIT_REV to its HEAD: commit what you test. The release mode picks
+# the packages of this machine's platform (scripts/package) and needs no Zig; the Go module and
+# the Swift sources come from this checkout. Rust has no release mode (scripts/package rust builds
+# each crate from its tarball). FALCON_ZIG, FALCON_ZIG_JOBS: as for every native build.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+root="$(cd "$here/../.." && pwd)"
+consumer="$here/consumer"
+binding="${1:-}"
+release=
+if [ "${2:-}" = --release ]; then
+    release="$(cd "${3:?--release DIR}" && pwd)"
+elif [ "$#" -ne 1 ]; then
+    sed -n '2,13p' "$0" >&2
+    exit 2
+fi
+
+# A path as the native tools of the platform take it (C:/... on Windows).
+native_path() {
+    if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s\n' "$1"; fi
+}
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+url="${FALCON_GIT_URL:-file://$(native_path "$root" | sed 's|^\([A-Za-z]\):|/\1:|')}"
+rev="${FALCON_GIT_REV:-$(git -C "$root" rev-parse HEAD)}"
+version="$("$root/scripts/version")"
+zig="${FALCON_ZIG:-zig}"
+jobs=()
+if [ -n "${FALCON_ZIG_JOBS:-}" ]; then
+    jobs=(-j"$FALCON_ZIG_JOBS")
+fi
+export FALCON_ZIG="$zig"
+
+system="$(uname -s)"
+machine="$(uname -m)"
+case "$system" in
+Linux) os=linux ;;
+Darwin) os=macos ;;
+MINGW* | MSYS* | CYGWIN*) os=windows ;;
+*) echo "unsupported system $system" >&2; exit 1 ;;
+esac
+case "$machine" in
+x86_64 | amd64 | AMD64) arch=x86_64 ;;
+arm64 | aarch64) arch=aarch64 ;;
+*) echo "unsupported machine $machine" >&2; exit 1 ;;
+esac
+
+# The repository at FALCON_GIT_REV, cloned from FALCON_GIT_URL into $work/falcon.
+clone() {
+    git clone --quiet "$url" "$work/falcon"
+    git -C "$work/falcon" -c advice.detachedHead=false checkout --quiet "$rev"
+}
+
+# The package of this platform in the release directory: release_file PATTERN.
+release_file() {
+    local matches=("$release"/$1)
+    if [ "${#matches[@]}" -ne 1 ] || [ ! -f "${matches[0]}" ]; then
+        echo "no single $1 in $release" >&2
+        exit 1
+    fi
+    printf '%s\n' "${matches[0]}"
+}
+
+install_rust() {
+    if [ -n "$release" ]; then
+        echo "rust: no release install (scripts/package rust verifies the crates by building them)" >&2
+        exit 1
+    fi
+    mkdir -p "$work/consumer/src"
+    cp "$consumer/main.rs" "$work/consumer/src/main.rs"
+    cat >"$work/consumer/Cargo.toml" <<EOF
+[package]
+name = "consumer"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+falcon = { git = "$url", rev = "$rev" }
+EOF
+    (cd "$work/consumer" && CARGO_NET_GIT_FETCH_WITH_CLI=true RUSTC_WRAPPER= cargo run --quiet --release)
+}
+
+install_go() {
+    local module=github.com/deltartificial/falcon/bindings/go source="$root"
+    if [ -z "$release" ]; then
+        clone
+        source="$work/falcon"
+    fi
+    mkdir -p "$work/consumer"
+    cp "$consumer/main.go" "$work/consumer/main.go"
+    (
+        cd "$work/consumer"
+        go mod init consumer >/dev/null 2>&1
+        go mod edit -require="$module@v0.0.0-00010101000000-000000000000" -replace="$module=$source/bindings/go"
+    )
+    if [ -z "$release" ]; then
+        # In a clone: go generate builds zig-out/lib/libfalcon.a, which the package links.
+        (cd "$work/falcon/bindings/go" && go generate)
+        (cd "$work/consumer" && go run .)
+    else
+        # The module cache holds no Zig sources: the falcon_external tag and a release archive.
+        local target
+        case "$os-$arch" in
+        linux-*) target="$arch-linux-gnu" ;;
+        macos-*) target="$arch-macos" ;;
+        *) echo "go: no release archive for $os-$arch" >&2; exit 1 ;;
+        esac
+        tar -xzf "$(release_file "falcon-$version-$target.tar.gz")" -C "$work"
+        local prefix="$work/falcon-$version-$target"
+        rm -f "$prefix"/lib/libfalcon.so "$prefix"/lib/libfalcon.dylib
+        (cd "$work/consumer" && CGO_CFLAGS="-I$prefix/include" CGO_LDFLAGS="-L$prefix/lib" go run -tags falcon_external .)
+    fi
+}
+
+install_python() {
+    # On Windows python3 can be the Store's placeholder: python is the installed one.
+    local python=python3
+    [ "$os" = windows ] && python=python
+    "$python" -m venv "$work/venv"
+    local bin="$work/venv/bin"
+    [ -d "$bin" ] || bin="$work/venv/Scripts"
+    if [ -z "$release" ]; then
+        "$bin/python" -m pip install --quiet "git+$url@$rev#subdirectory=bindings/python"
+    else
+        "$bin/python" -m pip install --quiet --no-index --find-links "$(native_path "$release")" fndsa=="$version"
+    fi
+    (cd "$work" && "$bin/python" "$(native_path "$consumer/consumer.py")")
+}
+
+install_node() {
+    local tarball
+    if [ -z "$release" ]; then
+        clone
+        (cd "$work/falcon/bindings/node" && npm run --silent build && npm pack --silent --pack-destination "$(native_path "$work")" >/dev/null)
+        tarball="$work/falcon-wasm-$version.tgz"
+    else
+        tarball="$(release_file "falcon-wasm-$version.tgz")"
+    fi
+    mkdir -p "$work/consumer"
+    cp "$consumer/consumer.mjs" "$work/consumer/consumer.mjs"
+    (
+        cd "$work/consumer"
+        printf '{ "name": "consumer", "private": true, "type": "module" }\n' >package.json
+        npm install --silent --no-audit --no-fund "$(native_path "$tarball")"
+        node consumer.mjs
+    )
+}
+
+install_java() {
+    mkdir -p "$work/consumer/src/main/java"
+    cp "$consumer/Main.java" "$work/consumer/src/main/java/Main.java"
+    if [ -z "$release" ]; then
+        # A composite build: Gradle substitutes the included build's project for the dependency.
+        clone
+        cat >"$work/consumer/settings.gradle.kts" <<EOF
+rootProject.name = "consumer"
+includeBuild("$(native_path "$work/falcon/bindings/java")")
+EOF
+        cat >"$work/consumer/build.gradle.kts" <<EOF
+plugins {
+    application
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    implementation("io.github.deltartificial.falcon:falcon:$version")
+}
+
+application {
+    mainClass = "Main"
+}
+EOF
+        (cd "$work/consumer" && gradle --console=plain --quiet run -PzigCpu=baseline)
+    else
+        local jar classpath separator=:
+        jar="$(release_file "falcon-java-$version.jar")"
+        [ "$os" = windows ] && separator=';'
+        classpath="$(native_path "$jar")$separator."
+        (
+            cd "$work/consumer"
+            javac -cp "$(native_path "$jar")" -d . src/main/java/Main.java
+            java -cp "$classpath" Main
+        )
+    fi
+}
+
+install_swift() {
+    mkdir -p "$work/consumer/Sources/consumer"
+    cp "$consumer/main.swift" "$work/consumer/Sources/consumer/main.swift"
+    if [ -z "$release" ]; then
+        # SwiftPM takes packages from a repository's root only: the clone as a path dependency.
+        clone
+        "$work/falcon/bindings/swift/build-native"
+        cat >"$work/consumer/Package.swift" <<EOF
+// swift-tools-version:6.0
+import PackageDescription
+
+let package = Package(
+    name: "consumer",
+    platforms: [.macOS(.v13)],
+    dependencies: [.package(path: "$work/falcon/bindings/swift")],
+    targets: [.executableTarget(name: "consumer", dependencies: [.product(name: "Falcon", package: "swift")])]
+)
+EOF
+    else
+        # The release's XCFramework as the binaryTarget CFalcon, under the Falcon sources.
+        (cd "$work/consumer" && unzip -q "$(release_file "falcon-swift-$version.xcframework.zip")")
+        mkdir -p "$work/consumer/Sources/Falcon"
+        cp "$root/bindings/swift/Sources/Falcon/Falcon.swift" "$work/consumer/Sources/Falcon/"
+        cat >"$work/consumer/Package.swift" <<EOF
+// swift-tools-version:6.0
+import PackageDescription
+
+let package = Package(
+    name: "consumer",
+    platforms: [.macOS(.v13)],
+    targets: [
+        .binaryTarget(name: "CFalcon", path: "CFalcon.xcframework"),
+        .target(name: "Falcon", dependencies: ["CFalcon"]),
+        .executableTarget(name: "consumer", dependencies: ["Falcon"]),
+    ]
+)
+EOF
+    fi
+    (cd "$work/consumer" && swift run consumer)
+}
+
+install_ruby() {
+    local gem
+    if [ -z "$release" ]; then
+        # rake native bundles the library built by Zig for this machine; gem build packs it.
+        clone
+        (cd "$work/falcon/bindings/ruby" && rake native && gem build fndsa.gemspec)
+        gem="$work/falcon/bindings/ruby/fndsa-$version.gem"
+    else
+        case "$os-$arch" in
+        linux-*) gem="$(release_file "fndsa-$version-$arch-linux-gnu.gem")" ;;
+        macos-x86_64) gem="$(release_file "fndsa-$version-x86_64-darwin.gem")" ;;
+        macos-aarch64) gem="$(release_file "fndsa-$version-arm64-darwin.gem")" ;;
+        windows-x86_64) gem="$(release_file "fndsa-$version-x64-mingw-ucrt.gem")" ;;
+        esac
+    fi
+    # A fresh GEM_HOME, in front of the installed gems (fiddle, a default gem).
+    GEM_HOME="$(native_path "$work/gems")"
+    GEM_PATH="$(ruby -e 'print [ENV["GEM_HOME"], *Gem.path].join(File::PATH_SEPARATOR)')"
+    export GEM_HOME GEM_PATH
+    gem install --no-document "$(native_path "$gem")"
+    (cd "$work" && ruby "$(native_path "$consumer/consumer.rb")")
+}
+
+install_dotnet() {
+    local feed="$release"
+    if [ -z "$release" ]; then
+        # The package of the clone (one RID: this machine's) in a local feed.
+        clone
+        (cd "$work/falcon" && "$zig" build -Doptimize=ReleaseFast -Dcpu=baseline ${jobs[@]+"${jobs[@]}"})
+        feed="$work/feed"
+        dotnet pack "$(native_path "$work/falcon/bindings/dotnet/Falcon")" -c Release -o "$(native_path "$feed")" --nologo
+    fi
+    export NUGET_PACKAGES="$(native_path "$work/nuget-packages")"
+    cat >"$work/nuget.config" <<EOF
+<?xml version="1.0" encoding="utf-8"?>
+<configuration>
+  <packageSources>
+    <add key="falcon" value="$(native_path "$feed")" />
+    <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+  </packageSources>
+</configuration>
+EOF
+    (
+        cd "$work"
+        dotnet new console --output consumer --name consumer >/dev/null
+        cp "$consumer/Program.cs" consumer/Program.cs
+        dotnet add consumer package FnDsa --version "$version" >/dev/null
+        dotnet run --project consumer
+    )
+}
+
+case "$binding" in
+rust | go | python | node | java | swift | ruby | dotnet) "install_$binding" ;;
+*) sed -n '2,13p' "$0" >&2; exit 2 ;;
+esac

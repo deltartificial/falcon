@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+# The local gate before tagging a release: versions agree, the tree is clean, scripts/check is
+# green, and every release package builds on this machine (natives cross-compiled by Zig for every
+# platform, the Swift XCFramework where lipo exists) into a temporary directory, whose archives and
+# SHA256SUMS scripts/package verify checks. The packages of this machine's platform are then
+# installed by tests/install/run --release, each running its consumer.
+#
+# Usage: scripts/release-check [--keep DIR]
+#   --keep DIR  build the packages into DIR and keep them (default: a temporary directory)
+# FALCON_RELEASE_DIRTY=1 allows uncommitted changes (to try this script); FALCON_RELEASE_CHECK=0
+# skips scripts/check (already run). Other variables go to scripts/check and scripts/package:
+# FALCON_ZIG, FALCON_ZIG_JOBS, FALCON_SWIFT, FALCON_ROSETTA, FALCON_PACKAGE_PLATFORMS, ...
+set -euo pipefail
+cd "$(dirname "$0")/.."
+out=
+if [ "${1:-}" = --keep ]; then
+    out="${2:?--keep DIR}"
+    mkdir -p "$out"
+    out="$(cd "$out" && pwd)"
+elif [ "$#" -ne 0 ]; then
+    sed -n '2,13p' "$0" >&2
+    exit 2
+fi
+status=0
+section() { printf '\n== %s\n' "$1"; }
+fail() {
+    printf 'release-check: %s\n' "$1" >&2
+    status=1
+}
+
+section "versions"
+if scripts/version check; then
+    echo "every manifest carries $(scripts/version)"
+else
+    fail "versions differ (scripts/version set X.Y.Z)"
+fi
+
+section "clean tree"
+if [ -n "$(git status --porcelain)" ]; then
+    git status --short
+    if [ "${FALCON_RELEASE_DIRTY:-0}" = 1 ]; then
+        echo "uncommitted changes allowed (FALCON_RELEASE_DIRTY=1)"
+    else
+        fail "uncommitted changes: commit or stash them (FALCON_RELEASE_DIRTY=1 to go on)"
+    fi
+else
+    echo "clean at $(git rev-parse --short HEAD)"
+fi
+
+section "scripts/check"
+if [ "${FALCON_RELEASE_CHECK:-1}" = 0 ]; then
+    echo "skipped (FALCON_RELEASE_CHECK=0)"
+elif ! scripts/check; then
+    fail "scripts/check is red"
+fi
+
+section "packages"
+if [ -z "$out" ]; then
+    out="$(mktemp -d)"
+    trap 'rm -rf "$out"' EXIT
+fi
+kinds=(c npm python java dotnet ruby rust solidity)
+verify=()
+if command -v lipo >/dev/null 2>&1 || command -v llvm-lipo >/dev/null 2>&1; then
+    kinds+=(swift)
+    verify+=(--swift)
+else
+    echo "no lipo: no Swift XCFramework (the release builds it on macOS)"
+fi
+log="$out.log"
+if scripts/package build "$out" "${kinds[@]}" >"$log" 2>&1; then
+    rm -f "$log"
+    scripts/package sums "$out" >/dev/null
+    if scripts/package verify "$out" ${verify[@]+"${verify[@]}"}; then
+        (cd "$out" && ls -l)
+    else
+        fail "package contents"
+    fi
+else
+    tail -n 60 "$log"
+    fail "scripts/package build failed (log: $log)"
+fi
+
+section "install the packages of this platform"
+if [ -f "$out/SHA256SUMS" ]; then
+    bindings=(go python node java ruby dotnet)
+    if [ " ${verify[*]-} " = " --swift " ] && [ "${FALCON_SWIFT:-1}" != 0 ] && [ "$(uname -s)" = Darwin ]; then
+        bindings+=(swift)
+    fi
+    for binding in "${bindings[@]}"; do
+        if ! command -v "$(case "$binding" in python) echo python3 ;; java) echo javac ;; *) echo "$binding" ;; esac)" >/dev/null 2>&1; then
+            printf 'skip  %s: not installed\n' "$binding"
+        elif output=$(tests/install/run "$binding" --release "$out" 2>&1); then
+            printf 'green %s\n' "$(printf '%s\n' "$output" | tail -n 1)"
+        else
+            printf '%s\n' "$output" | tail -n 20
+            fail "$binding: install from the release packages"
+        fi
+    done
+fi
+
+section "result"
+if [ "$status" -eq 0 ]; then
+    echo "ready: tag v$(scripts/version) (docs/RELEASE.md)"
+else
+    echo "not ready"
+fi
+exit "$status"
