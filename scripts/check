@@ -54,7 +54,7 @@ for optimize in Debug ReleaseFast; do
     step "test-ffi native $optimize" "$ZIG" build test-ffi -Doptimize="$optimize"
 done
 step "ffi exports, native and linux" tests/ffi/check-symbols
-step "fmt" "$ZIG" fmt --check build.zig src bench tools
+step "fmt" "$ZIG" fmt --check build.zig src bench tools formal/cbmc
 check_rust() {
     local manifest=bindings/rust/Cargo.toml
     RUSTC_WRAPPER= FALCON_ZIG="$ZIG" cargo test $cargo_offline --locked --all-features --manifest-path "$manifest" &&

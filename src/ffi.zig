@@ -26,10 +26,10 @@ pub const decoded_verifying_key_size: usize = 4096;
 pub const keygen_scratch_size: usize = 49152;
 pub const storage_alignment: usize = 8;
 
-const signing_key_magic: u64 = 0x5f59454b4e474953;
+pub const signing_key_magic: u64 = 0x5f59454b4e474953;
 const verifying_key_magic: u64 = 0x5f59454b59524556;
 
-const DecodedSigningKey = struct {
+pub const DecodedSigningKey = struct {
     magic: u64,
     key: SigningKey,
 };
@@ -69,7 +69,7 @@ fn output(pointer: ?[*]u8, length: usize) ?[]u8 {
     return start[0..length];
 }
 
-fn hashIdentifier(id: u32) ?HashIdentifier {
+pub fn hashIdentifier(id: u32) ?HashIdentifier {
     return switch (id) {
         0x00 => .raw,
         0x01 => .sha256,

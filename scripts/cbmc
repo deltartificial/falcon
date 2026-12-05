@@ -1,0 +1,197 @@
+#!/usr/bin/env bash
+# Bounded model checking of the compiled library with CBMC (formal/cbmc/README.md).
+#
+#   scripts/cbmc            every harness at its CI bounds
+#   scripts/cbmc NAME...    only these harnesses (see `harnesses` below)
+#
+# The library is emitted as C by the Zig compiler (ReleaseSafe, so every safety check stays in),
+# compiled with goto-cc together with a harness, and checked by cbmc. ZIG, CBMC_SOLVER,
+# CBMC_ONLY (an extended regular expression: only the runs whose name matches), CBMC_FULL (add the
+# slow runs: C ABI with keys of the standard sizes) and CBMC_KEEP (keep the work directory) can be
+# set in the environment.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+ZIG="${ZIG:-zig}"
+SOLVER="${CBMC_SOLVER:-cadical}"
+root=$PWD
+harness_dir=$root/formal/cbmc/harness
+work=$(mktemp -d)
+if [ -z "${CBMC_KEEP:-}" ]; then
+    trap 'rm -rf "$work"' EXIT
+else
+    echo "work directory: $work"
+fi
+
+for tool in cbmc goto-cc goto-instrument; do
+    command -v "$tool" >/dev/null 2>&1 || {
+        echo "$tool not found (brew install cbmc, or the cbmc package of your distribution)" >&2
+        exit 1
+    }
+done
+
+zig_lib=$("$ZIG" env | sed -n 's/^ *\.lib_dir = "\(.*\)",$/\1/p')
+[ -f "$zig_lib/zig.h" ] || {
+    echo "zig.h not found under '$zig_lib'" >&2
+    exit 1
+}
+
+# The library as C: formal/cbmc/entry.zig is the root, src/root.zig and src/ffi.zig modules.
+# x86_64-linux-none: LP64 and little-endian like every host cbmc runs on, and no libc.
+"$ZIG" build-obj -ofmt=c -target x86_64-linux-none -OReleaseSafe -fsingle-threaded \
+    --dep falcon --dep ffi -Mroot=formal/cbmc/entry.zig \
+    --dep fault_options -Mfalcon=src/root.zig \
+    --dep falcon -Mffi=src/ffi.zig \
+    -Mfault_options=formal/cbmc/fault_options.zig \
+    -femit-bin="$work/falcon.c"
+python3 -B formal/cbmc/alias.py "$work/falcon.c"
+
+# Names in the emitted C carry a numeric suffix that changes with the source: resolve them.
+symbol() {
+    local name
+    name=$(grep -oE "^(static )?[a-z_0-9 ]+[ *]$1__[0-9]+\(" "$work/falcon.c" | grep -oE "$1__[0-9]+" | sort -u)
+    if [ -z "$name" ] || [ "$(printf '%s\n' "$name" | wc -l)" -ne 1 ]; then
+        echo "no unique function '$1' in the emitted C: '$name'" >&2
+        exit 1
+    fi
+    printf '%s' "$name"
+}
+keccak_state=$(grep -oE '^struct crypto_keccak_p_KeccakF_281600_29__[0-9]+ \{' "$work/falcon.c" | sed 's/ {$//')
+[ -n "$keccak_state" ] || {
+    echo "no Keccak-f[1600] state in the emitted C" >&2
+    exit 1
+}
+permute=$(symbol 'crypto_keccak_p_KeccakF_281600_29_permuteR__anon_[0-9]+')
+verify_mu=$(symbol verify_VerifyingKey_verifyMu)
+compute_mu=$(symbol hash_computeMu)
+hash_verifying_key=$(symbol hash_hashVerifyingKey)
+sign_with_seed=$(symbol sign_SigningKey_signWithSeed)
+signing_key_init=$(symbol sign_SigningKey_init)
+generate=$(symbol keygen_generate)
+compressed_encode_loop="$(symbol codec_compressedEncode).0"
+secure_zero=$(symbol 'crypto_secureZero__anon_[0-9]+')
+# The []volatile u8 that std.crypto.secureZero takes, as its parameter type names it.
+secure_zero_slice=$(sed -n "s/^static void $secure_zero(\(nav__[0-9_]*\));$/\1/p" "$work/falcon.c")
+secure_zero_struct=$(sed -n "s/^typedef \(struct [a-z_0-9]*\) $secure_zero_slice;$/\1/p" "$work/falcon.c")
+[ -n "$secure_zero_struct" ] || {
+    echo "no parameter type for $secure_zero in the emitted C" >&2
+    exit 1
+}
+{
+    printf '%s { uint64_t st[25]; };\n' "$keccak_state"
+    printf 'typedef %s cbmc_keccak_state;\n' "$keccak_state"
+    sed -n "/^$secure_zero_struct {$/,/^};$/p" "$work/falcon.c" | sed 's/ zig_nonstring//'
+    printf 'typedef %s cbmc_volatile_bytes;\n' "$secure_zero_struct"
+} >"$work/names.h"
+
+goto-cc -I "$zig_lib" -c "$work/falcon.c" -o "$work/falcon.goto"
+
+# Flags of every run: memory safety of the C, plus the Zig safety checks (cbmc_zig_panic).
+checks=(--bounds-check --pointer-check --pointer-overflow-check --div-by-zero-check
+    --signed-overflow-check --undefined-shift-check --unwinding-assertions)
+
+status=0
+# build NAME SOURCE "DEFINES" "GOTO-INSTRUMENT PASSES (;-separated)": the program to check.
+build() {
+    local program="$work/$1.goto" pass passes
+    # shellcheck disable=SC2086
+    goto-cc -I "$harness_dir" -I "$work" -I "$root/include" $3 -c "$harness_dir/$2" -o "$work/$1.harness.goto" &&
+        goto-cc --function harness "$work/falcon.goto" "$work/$1.harness.goto" -o "$program" || return 1
+    IFS=';' read -ra passes <<<"$4"
+    for pass in "${passes[@]}"; do
+        [ -n "$pass" ] || continue
+        # shellcheck disable=SC2086
+        goto-instrument $pass "$program" "$program" || return 1
+    done
+    goto-instrument --drop-unused-functions "$program" "$program"
+}
+# run NAME SOURCE "DEFINES" "PASSES" CBMC-OPTIONS...
+run() {
+    local name=$1 log="$work/$1.log" start
+    if [ -n "${CBMC_ONLY:-}" ] && ! printf '%s' "$name" | grep -qE "$CBMC_ONLY"; then
+        return
+    fi
+    start=$(date +%s)
+    if build "$1" "$2" "$3" "$4" >"$log" 2>&1 &&
+        cbmc "$work/$1.goto" --function harness --object-bits 16 --sat-solver "$SOLVER" \
+            "${checks[@]}" "${@:5}" >>"$log" 2>&1; then
+        printf 'green %-52s %ss\n' "$name" "$(($(date +%s) - start))"
+    else
+        printf 'red   %-52s %ss\n' "$name" "$(($(date +%s) - start))"
+        grep -E ': FAILURE$' "$log" | head -n 40 || true
+        tail -n 5 "$log"
+        status=1
+    fi
+}
+
+havoc_keccak="--replace-calls ${permute}:cbmc_keccak_havoc"
+# A function left to the solver: it returns any value and writes nothing (no property of the
+# harnesses that use it depends on what it writes).
+nondet() {
+    printf -- '--remove-function-body %s;--generate-function-body %s --generate-function-body-options havoc' "$1" "$1"
+}
+
+# compressed: against the reference for 1 to 4 coefficients and every input up to 2 bytes a
+# coefficient (the longest encoding is 16 bits) plus padding; safety alone for 16 and 32.
+harness_compressed() {
+    local n length
+    for n in 1 2 3 4; do
+        length=$((2 * n + 1))
+        run "compressed n=$n len<=$length" compressed.c "-DN=$n -DLEN=$length" "" \
+            --unwind $((length + 9)) --unwindset "reference_decode.3:$((8 * length + 1)),$compressed_encode_loop:4"
+    done
+    for n in 16 32; do
+        length=$((2 * n + 8))
+        run "compressed safety n=$n len<=$length" compressed_safety.c "-DN=$n -DLEN=$length" "" --unwind $((length + 2))
+    done
+}
+harness_modq() {
+    local n
+    for n in 4 8 64; do
+        run "modq n=$n" modq.c "-DN=$n" "" --unwind $((7 * n / 4 + 16))
+    done
+}
+# mu: lengths fixed per run (with symbolic lengths the sponge's buffering does not unwind in
+# reasonable time), every byte of key, context and message symbolic. Every identifier at one
+# length pair; raw and SHA3-256 at lengths around the 136-byte block boundaries (66 bytes of
+# hashed key and header come first) and at the largest context.
+harness_mu() {
+    local id lengths
+    local record="--replace-calls ${permute}:cbmc_keccak_record"
+    for id in 0 1 2 3 6 8 9 10 11 12; do
+        run "mu id=$id context=5 message=32" mu.c "-DEXACT -DHASH_ID=$id -DCONTEXT=5 -DMESSAGE=32" "$record" --unwind 600
+    done
+    for id in 0 8; do
+        for lengths in 0:0 1:1 69:0 70:0 70:1 59:11 59:0 0:206 255:0 255:200; do
+            run "mu id=$id context=${lengths%:*} message=${lengths#*:}" mu.c \
+                "-DEXACT -DHASH_ID=$id -DCONTEXT=${lengths%:*} -DMESSAGE=${lengths#*:}" "$record" --unwind 600
+        done
+    done
+}
+# The C ABI: hashing (mu, the hash of the verifying key) and the signature check are left to the
+# solver, so loops run over the key encodings only.
+harness_abi() {
+    local stubs
+    stubs="$havoc_keccak;$(nondet "$compute_mu");$(nondet "$hash_verifying_key");$(nondet "$verify_mu")"
+    run "abi sizes, every logn" abi_sizes.c "" "" --unwind 2
+    run "abi verify, every other key" abi_verify.c "-DKEY=0" "$stubs" --unwind 10
+    run "abi verifying key decode, verify decoded, every other key" abi_decoded.c "-DKEY=0" "$stubs" --unwind 10
+    # Keys of the standard sizes with a free group: about 11 minutes each on an Apple M4 Pro.
+    if [ -n "${CBMC_FULL:-}" ]; then
+        for key in 512 1024; do
+            run "abi verify, key $key" abi_verify.c "-DKEY=$key" "$stubs" --unwind 1800
+            run "abi verifying key decode, verify decoded, key $key" abi_decoded.c "-DKEY=$key" "$stubs" --unwind 1800
+        done
+    fi
+    local wipe="--replace-calls ${secure_zero}:cbmc_secure_zero"
+    run "abi keygen" abi_keygen.c "" "$wipe;$(nondet "$generate")" --unwind 10
+    run "abi signing key decode, clear, sign" abi_signing_key.c "" \
+        "$wipe;$stubs;$(nondet "$signing_key_init");$(nondet "$sign_with_seed")" --unwind 10
+}
+
+harnesses=(compressed modq mu abi)
+selected=("$@")
+[ "${#selected[@]}" -gt 0 ] || selected=("${harnesses[@]}")
+for name in "${selected[@]}"; do
+    "harness_$name"
+done
+exit "$status"
