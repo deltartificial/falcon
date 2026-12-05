@@ -120,7 +120,7 @@ def build_gradle(name):
 
 def build_swift():
     sh([ROOT / "bindings" / "swift" / "build-native"], env={"FALCON_ZIG": zig()})
-    sh(["swift", "build", "-c", "release", "--package-path", BENCH / "swift", "--scratch-path", BUILD / "swift"])
+    sh(["swift", "build", "-c", "release", "--package-path", BENCH / "swift" / "FalconBench", "--scratch-path", BUILD / "swift"])
 
 
 def build_dotnet():

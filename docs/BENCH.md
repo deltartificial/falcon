@@ -27,7 +27,7 @@ bench/charts                               # docs/charts from the latest result 
 | `node-wasm` | `bench/node/wasm.mjs` | the WebAssembly package of `bindings/node`, `zig-out/wasm/falcon.wasm` |
 | `java` | `bench/java` | the JNI binding of `bindings/java` (Gradle composite build) |
 | `kotlin` | `bench/kotlin` | the Kotlin extensions of `bindings/java/falcon-kotlin` |
-| `swift` | `bench/swift` | the package of `bindings/swift` |
+| `swift` | `bench/swift/FalconBench` | the package of `bindings/swift` |
 | `ruby` | `bench/ruby` | the fiddle binding of `bindings/ruby` |
 | `dotnet` | `bench/dotnet` | the `FnDsa` project of `bindings/dotnet` (`LibraryImport`) |
 
