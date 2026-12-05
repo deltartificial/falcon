@@ -1,0 +1,130 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="414" viewBox="0 0 920 414" role="img" aria-label="Signing, Falcon implementations">
+<title>Signing, Falcon implementations</title>
+<style>
+  .surface { fill: #ffffff; }
+  .title { fill: #191919; font: 600 15px system-ui, -apple-system, Segoe UI, sans-serif; }
+  .subtitle, .tick, .value { fill: #666666; font: 12px system-ui, -apple-system, Segoe UI, sans-serif; }
+  .panel { fill: #191919; font: 600 13px system-ui, -apple-system, Segoe UI, sans-serif; }
+  .name { fill: #191919; font: 12px system-ui, -apple-system, Segoe UI, sans-serif; }
+  .grid { stroke: #e6e6e6; stroke-width: 1; }
+  .axis { stroke: #b3b3b3; stroke-width: 1; }
+  .bar { fill: #257de0; }
+  .bar.reference { fill: #6a4ce2; }
+  .break { stroke: #ffffff; stroke-width: 3; }
+  @media (prefers-color-scheme: dark) {
+    .surface { fill: #191919; }
+    .title, .panel, .name { fill: #efefef; }
+    .subtitle, .tick, .value { fill: #9c9c9c; }
+    .grid { stroke: #333333; }
+    .axis { stroke: #555555; }
+    .bar { fill: #338ced; }
+    .bar.reference { fill: #9887ef; }
+    .break { stroke: #191919; }
+  }
+</style>
+<rect class="surface" width="920" height="414" rx="6"/>
+<text class="title" x="20" y="28">Signing, Falcon implementations</text>
+<text class="subtitle" x="20" y="48">Apple M1 Max, macOS 15.7.4: median µs per operation, one thread, lower is better; a break marks a bar cut at the axis</text>
+<text class="panel" x="170.0" y="76">FN-DSA-512 / Falcon-512</text>
+<line class="axis" x1="170.0" y1="84" x2="170.0" y2="370"/>
+<text class="tick" x="170.0" y="386" text-anchor="middle">0</text>
+<line class="grid" x1="214.0" y1="84" x2="214.0" y2="370"/>
+<text class="tick" x="214.0" y="386" text-anchor="middle">100</text>
+<line class="grid" x1="258.0" y1="84" x2="258.0" y2="370"/>
+<text class="tick" x="258.0" y="386" text-anchor="middle">200</text>
+<line class="grid" x1="302.0" y1="84" x2="302.0" y2="370"/>
+<text class="tick" x="302.0" y="386" text-anchor="middle">300</text>
+<line class="grid" x1="346.0" y1="84" x2="346.0" y2="370"/>
+<text class="tick" x="346.0" y="386" text-anchor="middle">400</text>
+<line class="grid" x1="390.0" y1="84" x2="390.0" y2="370"/>
+<text class="tick" x="390.0" y="386" text-anchor="middle">500</text>
+<text class="tick" x="280.0" y="404" text-anchor="middle">µs per operation</text>
+<path class="bar reference" d="M170.0,89.0 h53.4 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-53.4 z"><title>This library: 130 µs per operation</title></path>
+<text class="name" x="162.0" y="101.0" text-anchor="end">This library</text>
+<text class="value" x="233.4" y="101.0">130</text>
+<path class="bar reference" d="M170.0,115.0 h48.5 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-48.5 z"><title>This library, unhardened: 119 µs per operation</title></path>
+<text class="name" x="162.0" y="127.0" text-anchor="end">This library, unhardened</text>
+<text class="value" x="228.5" y="127.0">119</text>
+<path class="bar" d="M170.0,141.0 h64.0 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-64.0 z"><title>fn-dsa (Rust): 154 µs per operation</title></path>
+<text class="name" x="162.0" y="153.0" text-anchor="end">fn-dsa (Rust)</text>
+<text class="value" x="244.0" y="153.0">154</text>
+<path class="bar" d="M170.0,167.0 h55.9 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-55.9 z"><title>Reference, tree: 136 µs per operation</title></path>
+<text class="name" x="162.0" y="179.0" text-anchor="end">Reference, tree</text>
+<text class="value" x="235.9" y="179.0">136</text>
+<path class="bar" d="M170.0,193.0 h84.5 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-84.5 z"><title>Reference, dyn: 201 µs per operation</title></path>
+<text class="name" x="162.0" y="205.0" text-anchor="end">Reference, dyn</text>
+<text class="value" x="264.5" y="205.0">201</text>
+<path class="bar" d="M170.0,219.0 h61.0 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-61.0 z"><title>PQClean aarch64: 148 µs per operation</title></path>
+<text class="name" x="162.0" y="231.0" text-anchor="end">PQClean aarch64</text>
+<text class="value" x="241.0" y="231.0">148</text>
+<path class="bar" d="M170.0,245.0 h61.3 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-61.3 z"><title>PQClean padded aarch64: 148 µs per operation</title></path>
+<text class="name" x="162.0" y="257.0" text-anchor="end">PQClean padded aarch64</text>
+<text class="value" x="241.3" y="257.0">148</text>
+<path class="bar" d="M170.0,271.0 h62.0 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-62.0 z"><title>liboqs: 150 µs per operation</title></path>
+<text class="name" x="162.0" y="283.0" text-anchor="end">liboqs</text>
+<text class="value" x="242.0" y="283.0">150</text>
+<path class="bar" d="M170.0,297.0 h62.2 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-62.2 z"><title>liboqs padded: 150 µs per operation</title></path>
+<text class="name" x="162.0" y="309.0" text-anchor="end">liboqs padded</text>
+<text class="value" x="242.2" y="309.0">150</text>
+<path class="bar" d="M170.0,323.0 h216.0 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-216.0 z"><title>PQClean clean: 3,006 µs per operation</title></path>
+<text class="name" x="162.0" y="335.0" text-anchor="end">PQClean clean</text>
+<line class="break" x1="376.0" y1="341.0" x2="381.0" y2="321.0"/>
+<line class="break" x1="382.0" y1="341.0" x2="387.0" y2="321.0"/>
+<text class="value" x="396.0" y="335.0">3,006</text>
+<path class="bar" d="M170.0,349.0 h216.0 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-216.0 z"><title>PQClean padded clean: 3,002 µs per operation</title></path>
+<text class="name" x="162.0" y="361.0" text-anchor="end">PQClean padded clean</text>
+<line class="break" x1="376.0" y1="367.0" x2="381.0" y2="347.0"/>
+<line class="break" x1="382.0" y1="367.0" x2="387.0" y2="347.0"/>
+<text class="value" x="396.0" y="361.0">3,002</text>
+<text class="panel" x="630.0" y="76">FN-DSA-1024 / Falcon-1024</text>
+<line class="axis" x1="630.0" y1="84" x2="630.0" y2="370"/>
+<text class="tick" x="630.0" y="386" text-anchor="middle">0</text>
+<line class="grid" x1="674.0" y1="84" x2="674.0" y2="370"/>
+<text class="tick" x="674.0" y="386" text-anchor="middle">100</text>
+<line class="grid" x1="718.0" y1="84" x2="718.0" y2="370"/>
+<text class="tick" x="718.0" y="386" text-anchor="middle">200</text>
+<line class="grid" x1="762.0" y1="84" x2="762.0" y2="370"/>
+<text class="tick" x="762.0" y="386" text-anchor="middle">300</text>
+<line class="grid" x1="806.0" y1="84" x2="806.0" y2="370"/>
+<text class="tick" x="806.0" y="386" text-anchor="middle">400</text>
+<line class="grid" x1="850.0" y1="84" x2="850.0" y2="370"/>
+<text class="tick" x="850.0" y="386" text-anchor="middle">500</text>
+<text class="tick" x="740.0" y="404" text-anchor="middle">µs per operation</text>
+<path class="bar reference" d="M630.0,89.0 h110.3 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-110.3 z"><title>This library: 260 µs per operation</title></path>
+<text class="name" x="622.0" y="101.0" text-anchor="end">This library</text>
+<text class="value" x="750.3" y="101.0">260</text>
+<path class="bar reference" d="M630.0,115.0 h100.8 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-100.8 z"><title>This library, unhardened: 238 µs per operation</title></path>
+<text class="name" x="622.0" y="127.0" text-anchor="end">This library, unhardened</text>
+<text class="value" x="740.8" y="127.0">238</text>
+<path class="bar" d="M630.0,141.0 h130.8 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-130.8 z"><title>fn-dsa (Rust): 306 µs per operation</title></path>
+<text class="name" x="622.0" y="153.0" text-anchor="end">fn-dsa (Rust)</text>
+<text class="value" x="770.8" y="153.0">306</text>
+<path class="bar" d="M630.0,167.0 h114.8 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-114.8 z"><title>Reference, tree: 270 µs per operation</title></path>
+<text class="name" x="622.0" y="179.0" text-anchor="end">Reference, tree</text>
+<text class="value" x="754.8" y="179.0">270</text>
+<path class="bar" d="M630.0,193.0 h173.3 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-173.3 z"><title>Reference, dyn: 403 µs per operation</title></path>
+<text class="name" x="622.0" y="205.0" text-anchor="end">Reference, dyn</text>
+<text class="value" x="813.3" y="205.0">403</text>
+<path class="bar" d="M630.0,219.0 h126.4 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-126.4 z"><title>PQClean aarch64: 296 µs per operation</title></path>
+<text class="name" x="622.0" y="231.0" text-anchor="end">PQClean aarch64</text>
+<text class="value" x="766.4" y="231.0">296</text>
+<path class="bar" d="M630.0,245.0 h126.8 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-126.8 z"><title>PQClean padded aarch64: 297 µs per operation</title></path>
+<text class="name" x="622.0" y="257.0" text-anchor="end">PQClean padded aarch64</text>
+<text class="value" x="766.8" y="257.0">297</text>
+<path class="bar" d="M630.0,271.0 h127.7 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-127.7 z"><title>liboqs: 299 µs per operation</title></path>
+<text class="name" x="622.0" y="283.0" text-anchor="end">liboqs</text>
+<text class="value" x="767.7" y="283.0">299</text>
+<path class="bar" d="M630.0,297.0 h127.6 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-127.6 z"><title>liboqs padded: 299 µs per operation</title></path>
+<text class="name" x="622.0" y="309.0" text-anchor="end">liboqs padded</text>
+<text class="value" x="767.6" y="309.0">299</text>
+<path class="bar" d="M630.0,323.0 h216.0 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-216.0 z"><title>PQClean clean: 6,540 µs per operation</title></path>
+<text class="name" x="622.0" y="335.0" text-anchor="end">PQClean clean</text>
+<line class="break" x1="836.0" y1="341.0" x2="841.0" y2="321.0"/>
+<line class="break" x1="842.0" y1="341.0" x2="847.0" y2="321.0"/>
+<text class="value" x="856.0" y="335.0">6,540</text>
+<path class="bar" d="M630.0,349.0 h216.0 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-216.0 z"><title>PQClean padded clean: 6,548 µs per operation</title></path>
+<text class="name" x="622.0" y="361.0" text-anchor="end">PQClean padded clean</text>
+<line class="break" x1="836.0" y1="367.0" x2="841.0" y2="347.0"/>
+<line class="break" x1="842.0" y1="367.0" x2="847.0" y2="347.0"/>
+<text class="value" x="856.0" y="361.0">6,548</text>
+</svg>
