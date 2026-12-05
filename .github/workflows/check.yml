@@ -18,6 +18,8 @@ env:
   ZIG_VERSION: 0.15.2
   ELAN_VERSION: 4.5.0
   ELAN_SHA256: 797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4
+  CBMC_VERSION: 6.11.0
+  CBMC_SHA256: b3721aa541038384d7801ea3aeabbcddc3e8845ac8f1cbff637cf8dec7481ac8
 
 jobs:
   # scripts/check, the same gate as a local run: tests in Debug, ReleaseSafe and ReleaseFast,
@@ -199,11 +201,65 @@ jobs:
       - name: .NET bindings
         run: cd bindings/dotnet && dotnet test --project Falcon.Tests
 
+  # Bounded model checking of the library emitted as C (formal/cbmc): the mu computation, the
+  # signature and public key decoders against references, verification at small degrees, and
+  # the argument checks of the C ABI.
+  cbmc:
+    name: cbmc (formal/cbmc)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: ${{ env.ZIG_VERSION }}
+          cache-key: check
+      - name: Fresh local Zig cache
+        run: echo "ZIG_LOCAL_CACHE_DIR=$RUNNER_TEMP/zig-local-cache" >>"$GITHUB_ENV"
+      - name: CBMC ${{ env.CBMC_VERSION }}
+        run: |
+          package="$RUNNER_TEMP/cbmc.deb"
+          curl -sSfL -o "$package" \
+            "https://github.com/diffblue/cbmc/releases/download/cbmc-$CBMC_VERSION/ubuntu-24.04-cbmc-$CBMC_VERSION-Linux.deb"
+          echo "$CBMC_SHA256  $package" | sha256sum -c -
+          sudo apt-get install -y --no-install-recommends "$package"
+          cbmc --version
+      - name: scripts/cbmc
+        run: scripts/cbmc
+
+  # The test suite compiled for older and smaller CPUs (x86-64 baseline to AVX2, Cortex-A53 to
+  # Neoverse N1) and run under QEMU user mode with that CPU model; AVX-512 natively when the
+  # runner has it.
+  cpu-models:
+    name: cpu models (qemu)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: ${{ env.ZIG_VERSION }}
+          cache-key: check
+      - name: Fresh local Zig cache
+        run: echo "ZIG_LOCAL_CACHE_DIR=$RUNNER_TEMP/zig-local-cache" >>"$GITHUB_ENV"
+      - name: QEMU user mode
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-user-static
+          qemu-x86_64-static --version
+          grep -m1 '^model name' /proc/cpuinfo
+      - name: scripts/cpu-models
+        run: scripts/cpu-models
+
   # Single required check for branch protection.
   check-success:
     name: check-success
     if: always()
-    needs: [unix, windows]
+    needs: [unix, windows, cbmc, cpu-models]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
