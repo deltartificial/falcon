@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# The Solidity verifier: generated sources up to date, forge fmt, then the tests, with the Zig
+# oracle (test/oracle) built first for their ffi calls. Needs zig, python3 and forge; forge
+# downloads solc 0.8.34 on first use.
+set -euo pipefail
+cd "$(dirname "$0")"
+ZIG="${ZIG:-zig}"
+FORGE="${FORGE:-forge}"
+generated=$(mktemp -d)
+trap 'rm -rf "$generated"' EXIT
+python3 tools/generate.py "$generated"
+diff "$generated/Shake256.sol" src/Shake256.sol
+diff "$generated/FalconTables.sol" src/FalconTables.sol
+mkdir -p test/oracle/zig-out
+"$ZIG" build-exe -O ReleaseFast \
+    --dep falcon -Mroot=test/oracle/oracle.zig \
+    --dep fault_options -Mfalcon=../src/root.zig \
+    -Mfault_options=test/oracle/fault_options.zig \
+    --name oracle -femit-bin=test/oracle/zig-out/oracle
+"$ZIG" fmt --check test/oracle
+"$FORGE" fmt --check
+"$FORGE" test

@@ -1,0 +1,39 @@
+[profile.default]
+src = "src"
+test = "test"
+out = "out"
+cache_path = "cache"
+libs = []
+solc_version = "0.8.34"
+evm_version = "cancun"
+optimizer = true
+optimizer_runs = 1000000
+via_ir = false
+# test/oracle (the Zig verifier) runs through ffi; the tests read ../vectors.
+ffi = true
+fs_permissions = [{ access = "read", path = "../vectors" }]
+gas_limit = 1000000000
+
+# The legacy optimizer's common subexpression pass is superlinear on the unrolled Keccak, whose
+# assembly is already scheduled for the stack.
+[profile.default.optimizer_details]
+peephole = true
+inliner = true
+jumpdestRemover = true
+orderLiterals = true
+deduplicate = true
+cse = false
+constantOptimizer = false
+yul = false
+
+[fuzz]
+runs = 256
+seed = "0x5eed"
+
+[fmt]
+line_length = 120
+# Written by tools/generate.py, and checked against it instead.
+ignore = ["src/Shake256.sol", "src/FalconTables.sol"]
+
+[lint]
+lint_on_build = false

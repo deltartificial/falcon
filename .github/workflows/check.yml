@@ -22,7 +22,8 @@ jobs:
   # cross-builds, zig build test-ffi (C and batch tests against the static and the shared
   # library, threads included), exports, zig fmt, versions, the DST sweep, the Rust, Go, Python
   # and Node (wasm) bindings (each required under CI), the vectors regenerated from fn-dsa and,
-  # on Linux, the Lean model of verification in formal/ run on the vectors.
+  # on Linux, the Lean model of verification in formal/ run on the vectors and the Solidity
+  # verifier in solidity/ (forge tests against the Zig verifier).
   # Rosetta (x86_64-macos) runs only where installed; on ubuntu-latest native is x86_64-linux.
   unix:
     name: scripts/check (${{ matrix.os }})
@@ -97,10 +98,16 @@ jobs:
           fi
           echo "$HOME/.elan/bin" >>"$GITHUB_PATH"
           cd formal && "$HOME/.elan/bin/lake" --version
+      # Foundry for solidity/ (Linux only).
+      - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
+        if: runner.os == 'Linux'
+        with:
+          version: v1.5.1
       - name: scripts/check
         env:
           FALCON_CARGO_OFFLINE: "0"
           FALCON_FORMAL: ${{ runner.os == 'Linux' && '1' || '0' }}
+          FALCON_SOLIDITY: ${{ runner.os == 'Linux' && '1' || '0' }}
         run: |
           zig version
           go version
