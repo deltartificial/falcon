@@ -29,6 +29,7 @@ pub fn build(b: *std.Build) void {
     addTests(b, target, optimize);
     addBench(b, module, target);
     addBenchBatch(b, module, target);
+    addBenchHarness(b, module, target);
     addVectors(b, module, target, optimize);
     addFfi(b, module, target, optimize);
     addWasm(b);
@@ -39,6 +40,7 @@ pub fn build(b: *std.Build) void {
 fn faultOptions(b: *std.Build, enabled: bool) *std.Build.Step.Options {
     const options = b.addOptions();
     options.addOption(bool, "enabled", enabled);
+    options.addOption(bool, "unhardened", false);
     return options;
 }
 
@@ -81,6 +83,39 @@ fn addBenchBatch(b: *std.Build, module: *std.Build.Module, target: std.Build.Res
     const bench = b.addExecutable(.{ .name = "bench-batch", .root_module = bench_module });
     const step = b.step("bench-batch", "Time batch verification across threads (build with -Doptimize=ReleaseFast)");
     step.dependOn(&b.addRunArtifact(bench).step);
+}
+
+/// `zig build bench-harness` installs the harnesses of docs/BENCH.md in zig-out/bin: `bench-zig`,
+/// and `bench-zig-unhardened` against a private instance of the library that releases signatures
+/// without verifying them (`fault_options.unhardened`), to time the check. No other build has it.
+fn addBenchHarness(b: *std.Build, module: *std.Build.Module, target: std.Build.ResolvedTarget) void {
+    const step = b.step("bench-harness", "Install the cross-language benchmark harnesses of Zig in zig-out/bin");
+    const unhardened_options = b.addOptions();
+    unhardened_options.addOption(bool, "enabled", false);
+    unhardened_options.addOption(bool, "unhardened", true);
+    const unhardened = b.createModule(.{
+        .root_source_file = b.path("src/root.zig"),
+        .target = target,
+        .optimize = .ReleaseFast,
+    });
+    unhardened.addOptions("fault_options", unhardened_options);
+    const variants = [_]struct { name: []const u8, language: []const u8, falcon: *std.Build.Module }{
+        .{ .name = "bench-zig", .language = "zig", .falcon = module },
+        .{ .name = "bench-zig-unhardened", .language = "zig-unhardened", .falcon = unhardened },
+    };
+    for (variants) |variant| {
+        const options = b.addOptions();
+        options.addOption([]const u8, "language", variant.language);
+        const harness_module = b.createModule(.{
+            .root_source_file = b.path("bench/zig/main.zig"),
+            .target = target,
+            .optimize = .ReleaseFast,
+            .imports = &.{.{ .name = "falcon", .module = variant.falcon }},
+        });
+        harness_module.addOptions("harness_options", options);
+        const harness = b.addExecutable(.{ .name = variant.name, .root_module = harness_module });
+        step.dependOn(&b.addInstallArtifact(harness, .{}).step);
+    }
 }
 
 fn addVectors(
