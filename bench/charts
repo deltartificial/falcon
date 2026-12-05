@@ -1,0 +1,252 @@
+#!/usr/bin/env python3
+"""SVG charts of bench/results, written to docs/charts (Python standard library only).
+
+For each machine, its latest result (by the date of its .machine.json):
+
+    docs/charts/<machine>/<op>.svg   keygen, sign, verify, batch-verify: time per operation of each
+                                     native harness, linear axis from zero, 512 and 1024 side by side
+    docs/charts/<machine>/wasm.svg   WebAssembly (Node) over the C ABI, as a ratio
+
+and docs/charts/README.md, which shows them with the machine description.
+
+    bench/charts [--results bench/results] [--out docs/charts]
+"""
+
+import argparse
+import json
+import math
+from html import escape
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+ORDER = ["zig", "zig-unhardened", "c", "rust", "go", "swift", "dotnet", "java", "kotlin", "node", "python", "ruby"]
+LABELS = {
+    "zig": "Zig", "zig-unhardened": "Zig, unhardened", "c": "C ABI", "rust": "Rust", "go": "Go (cgo)",
+    "swift": "Swift", "dotnet": ".NET", "java": "Java (JNI)", "kotlin": "Kotlin (JNI)", "node": "Node (N-API)",
+    "python": "Python (ctypes)", "ruby": "Ruby (fiddle)", "node-wasm": "Node (WebAssembly)",
+}
+OPS = {
+    "keygen": "Key generation",
+    "sign": "Signing",
+    "verify": "Verification",
+    "batch-verify": "Batch verification, per signature",
+}
+WIDTH = 920
+LABEL_WIDTH = 150
+PANEL_GAP = 40
+ROW = 26
+BAR = 16
+TOP = 84
+BOTTOM = 44
+STYLE = """
+<style>
+  .surface { fill: #ffffff; }
+  .title { fill: #191919; font: 600 15px system-ui, -apple-system, Segoe UI, sans-serif; }
+  .subtitle, .tick, .value { fill: #666666; font: 12px system-ui, -apple-system, Segoe UI, sans-serif; }
+  .panel { fill: #191919; font: 600 13px system-ui, -apple-system, Segoe UI, sans-serif; }
+  .name { fill: #191919; font: 12px system-ui, -apple-system, Segoe UI, sans-serif; }
+  .grid { stroke: #e6e6e6; stroke-width: 1; }
+  .axis { stroke: #b3b3b3; stroke-width: 1; }
+  .bar { fill: #257de0; }
+  .bar.reference { fill: #6a4ce2; }
+  @media (prefers-color-scheme: dark) {
+    .surface { fill: #191919; }
+    .title, .panel, .name { fill: #efefef; }
+    .subtitle, .tick, .value { fill: #9c9c9c; }
+    .grid { stroke: #333333; }
+    .axis { stroke: #555555; }
+    .bar { fill: #338ced; }
+    .bar.reference { fill: #9887ef; }
+  }
+</style>
+"""
+
+
+def latest(results):
+    """{machine: (description, lines)} for the newest result of each machine directory."""
+    found = {}
+    for description_path in sorted(results.glob("*/*.machine.json")):
+        description = json.loads(description_path.read_text())
+        lines_path = description_path.with_name(description_path.name.replace(".machine.json", ".jsonl"))
+        if not lines_path.exists():
+            continue
+        machine = description_path.parent.name
+        if machine not in found or description["date"] > found[machine][0]["date"]:
+            lines = [json.loads(text) for text in lines_path.read_text().splitlines() if text.strip()]
+            found[machine] = (description, lines)
+    return found
+
+
+def nice_step(maximum, ticks=5):
+    raw = maximum / ticks
+    power = 10 ** math.floor(math.log10(raw))
+    for factor in (1, 2, 2.5, 5, 10):
+        if raw <= factor * power:
+            return factor * power
+    return 10 * power
+
+
+def unit_for(values):
+    """Microseconds, or milliseconds when the largest value is 10 ms or more."""
+    return ("ms", 1e6) if max(values) >= 1e7 else ("µs", 1e3)
+
+
+def number(value):
+    if value == 0:
+        return "0"
+    if value >= 100:
+        return f"{value:,.0f}"
+    if value >= 10:
+        return f"{value:.1f}"
+    return f"{value:.2f}"
+
+
+def svg_document(height, body, title):
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{WIDTH}" height="{height}" '
+            f'viewBox="0 0 {WIDTH} {height}" role="img" aria-label="{escape(title)}">\n'
+            f"<title>{escape(title)}</title>{STYLE}"
+            f'<rect class="surface" width="{WIDTH}" height="{height}" rx="6"/>\n{body}</svg>\n')
+
+
+def panels(title, subtitle, groups, unit_name, scale, reference=()):
+    """Horizontal bar panels side by side, one per (heading, [(label, key, value_ns)]), sharing one axis."""
+    values = [value / scale for _, rows in groups for _, _, value in rows]
+    step = nice_step(max(values))
+    axis_max = step * math.ceil(max(values) / step)
+    count = max(len(rows) for _, rows in groups)
+    panel_total = (WIDTH - 40 - (len(groups) - 1) * PANEL_GAP) / len(groups)
+    panel_width = panel_total - LABEL_WIDTH - 50
+    height = TOP + count * ROW + BOTTOM
+    parts = [f'<text class="title" x="20" y="28">{escape(title)}</text>',
+             f'<text class="subtitle" x="20" y="48">{escape(subtitle)}</text>']
+    for index, (heading, rows) in enumerate(groups):
+        left = 20 + index * (panel_total + PANEL_GAP) + LABEL_WIDTH
+        bottom = TOP + count * ROW
+        parts.append(f'<text class="panel" x="{left}" y="{TOP - 8}">{escape(heading)}</text>')
+        tick = 0.0
+        while tick <= axis_max + step / 2:
+            x = left + panel_width * tick / axis_max
+            parts.append(f'<line class="{"axis" if tick == 0 else "grid"}" x1="{x:.1f}" y1="{TOP}" x2="{x:.1f}" '
+                         f'y2="{bottom}"/>')
+            parts.append(f'<text class="tick" x="{x:.1f}" y="{bottom + 16}" text-anchor="middle">'
+                         f"{number(tick)}</text>")
+            tick += step
+        parts.append(f'<text class="tick" x="{left + panel_width / 2:.1f}" y="{bottom + 34}" '
+                     f'text-anchor="middle">{escape(unit_name)}</text>')
+        for row, (label, key, value) in enumerate(rows):
+            y = TOP + row * ROW + (ROW - BAR) / 2
+            length = max(panel_width * (value / scale) / axis_max, 1.0)
+            css = "bar reference" if key in reference else "bar"
+            # Square at the baseline, 4px rounded at the data end.
+            path = (f"M{left:.1f},{y:.1f} h{length - 4:.1f} a4,4 0 0 1 4,4 v{BAR - 8} a4,4 0 0 1 -4,4 "
+                    f"h{-(length - 4):.1f} z") if length > 8 else (
+                f"M{left:.1f},{y:.1f} h{length:.1f} v{BAR} h{-length:.1f} z")
+            parts.append(f'<path class="{css}" d="{path}"><title>{escape(label)}: {number(value / scale)} '
+                         f"{escape(unit_name)}</title></path>")
+            parts.append(f'<text class="name" x="{left - 8}" y="{y + BAR - 4}" text-anchor="end">'
+                         f"{escape(label)}</text>")
+            parts.append(f'<text class="value" x="{left + length + 6:.1f}" y="{y + BAR - 4}">'
+                         f"{number(value / scale)}</text>")
+    return svg_document(height, "\n".join(parts) + "\n", title)
+
+
+def by_key(lines):
+    return {(line["lang"], line["op"], line["logn"]): line for line in lines}
+
+
+def op_chart(description, lines, op):
+    table = by_key(lines)
+    groups = []
+    for logn in (9, 10):
+        rows = [(LABELS.get(lang, lang), lang, table[(lang, op, logn)]["median_ns"])
+                for lang in ORDER if (lang, op, logn) in table]
+        if rows:
+            groups.append((f"FN-DSA-{1 << logn}", rows))
+    if not groups:
+        return None
+    unit_name, scale = unit_for([value for _, rows in groups for _, _, value in rows])
+    threads = {table[key]["threads"] for key in table if key[1] == op}
+    extra = f", {max(threads)} threads" if op == "batch-verify" else ""
+    subtitle = (f"{description['cpu']}, {description['os']}: median {unit_name} per operation{extra}, "
+                f"lower is better (commit {description['commit']})")
+    return panels(f"{OPS[op]}, native", subtitle, groups, f"{unit_name} per operation", scale, reference={"c"})
+
+
+def wasm_chart(description, lines):
+    table = by_key(lines)
+    rows = []
+    for op in ("keygen", "sign", "verify"):
+        for logn in (9, 10):
+            wasm, native = table.get(("node-wasm", op, logn)), table.get(("c", op, logn))
+            if wasm and native:
+                rows.append((f"{op} {1 << logn}", op, wasm["median_ns"] / native["median_ns"]))
+    if not rows:
+        return None
+    subtitle = (f"{description['cpu']}, {description['os']}: WebAssembly time over C ABI time, "
+                f"1 = as fast as native (commit {description['commit']})")
+    return panels("WebAssembly (Node) over native", subtitle, [("median, WebAssembly / C ABI", rows)],
+                  "times the C ABI", 1.0)
+
+
+def describe(description):
+    cores = description["cores"]
+    core_text = f"{cores['logical']} logical"
+    if "performance" in cores:
+        core_text += f" ({cores['performance']} performance, {cores.get('efficiency', 0)} efficiency)"
+    arguments = description["arguments"]
+    versions = ", ".join(f"{name} {value}" for name, value in description["versions"].items())
+    load = description.get("load_average_before")
+    load_text = f"; load average {load[0]} before, {description['load_average_after'][0]} after" if load else ""
+    return (f"{description['cpu']}, {core_text} cores, {description['os']}, commit `{description['commit']}`, "
+            f"{description['date']}. {arguments['iterations']} samples after {arguments['warmup']} warm-up, "
+            f"fastest of {arguments['copies']} copies{load_text}.\n\nToolchains: {versions}.")
+
+
+def table_markdown(lines):
+    table = by_key(lines)
+    languages = [lang for lang in ORDER + ["node-wasm"] if any(key[0] == lang for key in table)]
+    header = "| Harness | " + " | ".join(f"{op} {1 << logn}" for op in OPS for logn in (9, 10)) + " |"
+    rows = [header, "| --- |" + " ---: |" * (len(OPS) * 2)]
+    for lang in languages:
+        cells = []
+        for op in OPS:
+            for logn in (9, 10):
+                line = table.get((lang, op, logn))
+                cells.append(number(line["median_ns"] / 1e3) if line else "")
+        rows.append(f"| {LABELS.get(lang, lang)} | " + " | ".join(cells) + " |")
+    return "\n".join(rows)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--results", default=str(ROOT / "bench" / "results"))
+    parser.add_argument("--out", default=str(ROOT / "docs" / "charts"))
+    arguments = parser.parse_args()
+    out = Path(arguments.out)
+    machines = latest(Path(arguments.results))
+    if not machines:
+        raise SystemExit("bench/charts: no results")
+    readme = ["# Benchmark charts", "",
+              "Written by `bench/charts` from the latest result of each machine in `bench/results`, measured by",
+              "`bench/run` as [BENCH.md](../BENCH.md) describes. Time per operation, lower is better; every",
+              "native axis is linear from zero. The C ABI bar is the baseline the bindings are compared with.", ""]
+    for machine, (description, lines) in sorted(machines.items()):
+        directory = out / machine
+        directory.mkdir(parents=True, exist_ok=True)
+        readme += [f"## {machine}", "", describe(description), ""]
+        for op in OPS:
+            chart = op_chart(description, lines, op)
+            if chart:
+                (directory / f"{op}.svg").write_text(chart)
+                readme += [f"![{OPS[op]}]({machine}/{op}.svg)", ""]
+        chart = wasm_chart(description, lines)
+        if chart:
+            (directory / "wasm.svg").write_text(chart)
+            readme += [f"![WebAssembly over native]({machine}/wasm.svg)", ""]
+        readme += ["Median µs per operation:", "", table_markdown(lines), ""]
+    (out / "README.md").write_text("\n".join(readme))
+    print(f"bench/charts: {len(machines)} machines in {out}")
+
+
+if __name__ == "__main__":
+    main()

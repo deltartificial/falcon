@@ -30,6 +30,10 @@ built there; the others are, from git and from a release.
 
 ## Overhead
 
+The cross-language benchmark of [BENCH.md](BENCH.md) (`bench/run`) times key generation, signing,
+verification and batch verification through each binding with one contract; its charts are in
+[charts/README.md](charts/README.md). The table below is an earlier, separate measurement.
+
 Microseconds per call of [`bindings/bench.c`](../bindings/bench.c), the C ABI baseline, and of the
 same calls through each binding: decoded keys, message "message", empty context, raw, signing
 randomness changed at every call, best of 5 rounds of 2000 signatures and 10000 verifications. All

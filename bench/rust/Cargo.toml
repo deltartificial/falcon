@@ -1,0 +1,17 @@
+[package]
+name = "falcon-bench"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "bench-rust"
+path = "src/main.rs"
+
+[dependencies]
+falcon = { path = "../../bindings/rust/falcon" }
+
+[profile.release]
+codegen-units = 1
+
+[workspace]

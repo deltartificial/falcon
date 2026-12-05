@@ -1,0 +1,436 @@
+#!/usr/bin/env python3
+"""Cross-language benchmark runner (docs/BENCH.md).
+
+Builds every harness first, then runs them (no build during the timed runs), and writes
+bench/results/<machine>/<commit>.jsonl and <commit>.machine.json.
+
+    bench/run                          build and run every harness whose toolchain is installed
+    bench/run --copies 5               run everything 5 times, keep the fastest copy of each line
+    bench/run --only c,rust --no-build
+    bench/run --pin 2                  Linux: taskset -c 2 for every harness
+"""
+
+import argparse
+import json
+import os
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+BENCH = ROOT / "bench"
+BUILD = BENCH / "build"
+WINDOWS = os.name == "nt"
+MACOS = sys.platform == "darwin"
+EXE = ".exe" if WINDOWS else ""
+OPS = ("keygen", "sign", "verify", "batch-verify")
+FIELDS = ("lang", "op", "logn", "iterations", "batch", "threads", "median_ns", "min_ns", "ops_per_s")
+
+
+def log(message):
+    print(f"bench/run: {message}", file=sys.stderr, flush=True)
+
+
+def tool(name):
+    """The path of a tool on the PATH (dotnet also in ~/.dotnet), or None."""
+    found = shutil.which(name)
+    if found is None and name == "dotnet":
+        candidate = Path.home() / ".dotnet" / ("dotnet.exe" if WINDOWS else "dotnet")
+        found = str(candidate) if candidate.exists() else None
+    return found
+
+
+def zig():
+    return os.environ.get("FALCON_ZIG") or os.environ.get("ZIG") or "zig"
+
+
+def c_compiler():
+    """CC, else cc, else zig cc."""
+    if os.environ.get("CC"):
+        return os.environ["CC"].split()
+    if tool("cc") and not WINDOWS:
+        return [tool("cc")]
+    return [zig(), "cc"]
+
+
+def node_include():
+    node = tool("node")
+    if node is None:
+        return None
+    execpath = subprocess.run([node, "-p", "process.execPath"], capture_output=True, text=True).stdout.strip()
+    include = Path(execpath).resolve().parent.parent / "include" / "node"
+    return include if (include / "node_api.h").exists() else None
+
+
+def sh(command, cwd=ROOT, env=None):
+    log("$ " + " ".join(str(part) for part in command))
+    subprocess.run([str(part) for part in command], cwd=cwd, check=True, env={**os.environ, **(env or {})})
+
+
+# Each harness: the tools it needs, how to build it, and the command that runs it.
+
+
+def build_library():
+    sh([zig(), "build", "-Doptimize=ReleaseFast"])
+    sh([zig(), "build", "bench-harness", "-Doptimize=ReleaseFast"])
+
+
+def build_c():
+    BUILD.mkdir(parents=True, exist_ok=True)
+    library = ROOT / "zig-out" / "lib" / ("falcon_static.lib" if WINDOWS else "libfalcon.a")
+    extra = [] if WINDOWS or MACOS else ["-lm", "-lpthread"]
+    # windows.h is not -pedantic clean.
+    warnings = ["-Wall", "-Wextra"] + ([] if WINDOWS else ["-Werror", "-pedantic"])
+    sh(c_compiler() + ["-O2", "-std=c99"] + warnings + ["-I", ROOT / "zig-out" / "include",
+                       BENCH / "c" / "bench.c", library, "-o", BUILD / f"bench-c{EXE}"] + extra)
+
+
+def build_node():
+    include = node_include()
+    if include is None:
+        raise RuntimeError("node_api.h not found next to node")
+    BUILD.mkdir(parents=True, exist_ok=True)
+    flags = ["-Wl,-undefined,dynamic_lookup"] if MACOS else ["-lm", "-lpthread"]
+    sh(c_compiler() + ["-shared", "-fPIC", "-O2", "-std=c11", "-Wall", "-Wextra", "-Werror",
+                       "-DNODE_GYP_MODULE_NAME=falcon_bench", "-I", include, "-I", ROOT / "zig-out" / "include",
+                       BENCH / "node" / "addon.c", ROOT / "zig-out" / "lib" / "libfalcon.a",
+                       "-o", BUILD / "falcon_bench.node"] + flags)
+
+
+def build_wasm():
+    sh([zig(), "build", "wasm"])
+
+
+def build_rust():
+    sh(["cargo", "build", "--release", "--locked", "--target-dir", BUILD / "rust"], cwd=BENCH / "rust",
+       env={"FALCON_LIB_DIR": str(ROOT / "zig-out" / "lib"), "RUSTC_WRAPPER": ""})
+
+
+def build_go():
+    sh(["go", "build", "-o", BUILD / f"bench-go{EXE}", "."], cwd=BENCH / "go")
+
+
+def build_gradle(name):
+    sh(["gradle", "--console=plain", "--quiet", "installDist"], cwd=BENCH / name, env={"FALCON_ZIG": zig()})
+
+
+def build_swift():
+    sh([ROOT / "bindings" / "swift" / "build-native"], env={"FALCON_ZIG": zig()})
+    sh(["swift", "build", "-c", "release", "--package-path", BENCH / "swift", "--scratch-path", BUILD / "swift"])
+
+
+def build_dotnet():
+    sh([tool("dotnet"), "build", "-c", "Release", "-o", BUILD / "dotnet", "--nologo", "-v", "q"], cwd=BENCH / "dotnet",
+       env={"DOTNET_CLI_TELEMETRY_OPTOUT": "1", "DOTNET_NOLOGO": "1"})
+
+
+def gradle_script(name):
+    return BUILD / name / "install" / f"bench-{name}" / "bin" / (f"bench-{name}.bat" if WINDOWS else f"bench-{name}")
+
+
+HARNESSES = {
+    "zig": {"tools": [], "build": None, "command": lambda: [ROOT / "zig-out" / "bin" / f"bench-zig{EXE}"]},
+    "zig-unhardened": {"tools": [], "build": None,
+                       "command": lambda: [ROOT / "zig-out" / "bin" / f"bench-zig-unhardened{EXE}"]},
+    "c": {"tools": [], "build": build_c, "command": lambda: [BUILD / f"bench-c{EXE}"]},
+    "rust": {"tools": ["cargo"], "build": build_rust, "unix": True,
+             "command": lambda: [BUILD / "rust" / "release" / "bench-rust"]},
+    "go": {"tools": ["go"], "build": build_go, "unix": True, "command": lambda: [BUILD / "bench-go"]},
+    "python": {"tools": [], "build": None, "command": lambda: [sys.executable, BENCH / "python" / "bench.py"]},
+    "node": {"tools": ["node"], "build": build_node, "unix": True,
+             "command": lambda: [tool("node"), BENCH / "node" / "native.mjs"]},
+    "node-wasm": {"tools": ["node"], "build": build_wasm,
+                  "command": lambda: [tool("node"), BENCH / "node" / "wasm.mjs"]},
+    "java": {"tools": ["gradle", "java"], "build": lambda: build_gradle("java"),
+             "command": lambda: [gradle_script("java")]},
+    "kotlin": {"tools": ["gradle", "java"], "build": lambda: build_gradle("kotlin"),
+               "command": lambda: [gradle_script("kotlin")]},
+    "swift": {"tools": ["swift"], "build": build_swift, "unix": True,
+              "command": lambda: [BUILD / "swift" / "release" / "bench-swift"]},
+    "ruby": {"tools": ["ruby"], "build": None, "command": lambda: [tool("ruby"), BENCH / "ruby" / "bench.rb"]},
+    "dotnet": {"tools": ["dotnet"], "build": build_dotnet,
+               "command": lambda: [tool("dotnet"), BUILD / "dotnet" / "bench-dotnet.dll"]},
+}
+
+
+def selected(arguments):
+    names = list(HARNESSES)
+    if arguments.only:
+        names = [name for name in arguments.only.split(",") if name]
+        unknown = [name for name in names if name not in HARNESSES]
+        if unknown:
+            sys.exit(f"bench/run: unknown harness {', '.join(unknown)} (known: {', '.join(HARNESSES)})")
+    skip = set(arguments.skip.split(",")) if arguments.skip else set()
+    return [name for name in names if name not in skip]
+
+
+def available(name):
+    harness = HARNESSES[name]
+    if harness.get("unix") and WINDOWS:
+        return "not on Windows"
+    missing = [needed for needed in harness["tools"] if tool(needed) is None]
+    return f"{', '.join(missing)} not found" if missing else None
+
+
+def build(names, strict):
+    build_library()
+    ready = []
+    for name in names:
+        reason = available(name)
+        if reason is None and HARNESSES[name]["build"] is not None:
+            try:
+                HARNESSES[name]["build"]()
+            except (subprocess.CalledProcessError, RuntimeError, OSError) as error:
+                reason = f"build failed: {error}"
+        if reason is None:
+            ready.append(name)
+        elif strict and reason.startswith("build failed"):
+            sys.exit(f"bench/run: {name}: {reason}")
+        else:
+            log(f"skip {name}: {reason}")
+    return ready
+
+
+def capture(command):
+    try:
+        return subprocess.run(command, capture_output=True, text=True, timeout=600).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def first_line(command):
+    output = capture(command)
+    return output.splitlines()[0].strip() if output else None
+
+
+def load_average():
+    if hasattr(os, "getloadavg"):
+        return [round(value, 2) for value in os.getloadavg()]
+    return None
+
+
+def cpu_model():
+    if MACOS:
+        return capture(["sysctl", "-n", "machdep.cpu.brand_string"])
+    if WINDOWS:
+        return capture(["powershell", "-NoProfile", "-Command", "(Get-CimInstance Win32_Processor).Name"])
+    lscpu = capture(["lscpu"])
+    for pattern in (r"^Model name:\s*(.+)$", r"^Vendor ID:\s*(.+)$"):
+        match = re.search(pattern, lscpu, re.MULTILINE)
+        if match:
+            return match.group(1).strip()
+    return platform.processor() or platform.machine()
+
+
+def os_name():
+    if MACOS:
+        return f"macOS {platform.mac_ver()[0]}"
+    if WINDOWS:
+        return f"Windows {platform.version()}"
+    try:
+        release = Path("/etc/os-release").read_text()
+        match = re.search(r'^PRETTY_NAME="?([^"\n]+)"?', release, re.MULTILINE)
+        if match:
+            return match.group(1)
+    except OSError:
+        pass
+    return platform.platform()
+
+
+def machine_slug():
+    model = cpu_model() or platform.machine()
+    system = {"darwin": "macos", "win32": "windows"}.get(sys.platform, "linux")
+    slug = re.sub(r"[^a-z0-9]+", "-", f"{model} {system} {platform.machine()}".lower()).strip("-")
+    return re.sub(r"-(r|tm|cpu)-", "-", slug)
+
+
+def versions():
+    gradle = capture(["gradle", "--version"]) if tool("gradle") else ""
+    kotlin = re.search(r'kotlin\("jvm"\) version "([^"]+)"', (BENCH / "kotlin" / "build.gradle.kts").read_text())
+    found = {
+        "zig": first_line([zig(), "version"]),
+        "cc": first_line(c_compiler() + ["--version"]),
+        "rustc": first_line(["rustc", "--version"]) if tool("rustc") else None,
+        "go": first_line(["go", "version"]) if tool("go") else None,
+        "python": platform.python_version(),
+        "node": first_line([tool("node"), "--version"]) if tool("node") else None,
+        "gradle": next((line for line in gradle.splitlines() if line.startswith("Gradle ")), None),
+        "gradle_jvm": next((line.split(":", 1)[1].strip() for line in gradle.splitlines() if "JVM:" in line), None),
+        "kotlin": kotlin.group(1) if kotlin else None,
+        "swift": first_line(["swift", "--version"]) if tool("swift") else None,
+        "ruby": first_line([tool("ruby"), "--version"]) if tool("ruby") else None,
+        "dotnet": first_line([tool("dotnet"), "--version"]) if tool("dotnet") else None,
+    }
+    if tool("java"):
+        java = subprocess.run(["java", "-version"], capture_output=True, text=True)
+        found["java"] = (java.stderr or java.stdout).splitlines()[0].strip()
+    return {name: value for name, value in found.items() if value}
+
+
+def machine(arguments, load_before, load_after, harnesses):
+    cores = {"logical": os.cpu_count()}
+    if MACOS:
+        for level, name in (("hw.perflevel0.physicalcpu", "performance"), ("hw.perflevel1.physicalcpu", "efficiency")):
+            value = capture(["sysctl", "-n", level])
+            if value.isdigit():
+                cores[name] = int(value)
+    return {
+        "machine": arguments.machine,
+        "cpu": cpu_model(),
+        "cores": cores,
+        "arch": platform.machine(),
+        "os": os_name(),
+        "kernel": platform.release(),
+        "commit": commit(),
+        "date": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "load_average_before": load_before,
+        "load_average_after": load_after,
+        "ci": bool(os.environ.get("CI")),
+        "runner": " ".join(filter(None, [os.environ.get("RUNNER_OS"), os.environ.get("RUNNER_ARCH"),
+                                         os.environ.get("ImageOS"), os.environ.get("ImageVersion")])) or None,
+        "arguments": {"params": arguments.params, "iterations": arguments.iterations, "warmup": arguments.warmup,
+                      "threads": arguments.threads, "copies": arguments.copies, "pin": arguments.pin},
+        "harnesses": harnesses,
+        "versions": versions(),
+    }
+
+
+def commit():
+    head = capture(["git", "-C", str(ROOT), "rev-parse", "--short=12", "HEAD"]) or "unknown"
+    dirty = capture(["git", "-C", str(ROOT), "status", "--porcelain", "--untracked-files=no"])
+    return head + ("-dirty" if dirty else "")
+
+
+def run_harness(name, arguments):
+    command = [str(part) for part in HARNESSES[name]["command"]()]
+    command += ["--params", arguments.params, "--iterations", str(arguments.iterations), "--warmup",
+                str(arguments.warmup), "--threads", str(arguments.threads)]
+    if arguments.pin:
+        if shutil.which("taskset") is None:
+            sys.exit("bench/run: --pin needs taskset (Linux)")
+        command = ["taskset", "-c", arguments.pin] + command
+    started = time.monotonic()
+    result = subprocess.run(command, capture_output=True, text=True, cwd=ROOT)
+    if result.returncode != 0:
+        sys.stderr.write(result.stderr)
+        raise RuntimeError(f"{name} exited with {result.returncode}")
+    lines = []
+    for text in result.stdout.splitlines():
+        line = json.loads(text)
+        missing = [field for field in FIELDS if field not in line]
+        if missing or line["lang"] != name or line["op"] not in OPS:
+            raise RuntimeError(f"{name}: bad line {text}")
+        lines.append(line)
+    log(f"{name}: {len(lines)} lines in {time.monotonic() - started:.1f}s")
+    return lines
+
+
+def fastest(copies):
+    """The line of each (lang, op, logn) with the lowest median over the copies."""
+    best = {}
+    for lines in copies:
+        for line in lines:
+            key = (line["lang"], line["op"], line["logn"])
+            if key not in best or line["median_ns"] < best[key]["median_ns"]:
+                best[key] = dict(line)
+            best[key]["min_ns"] = min(best[key]["min_ns"], line["min_ns"])
+    for line in best.values():
+        line["copies"] = len(copies)
+    return sorted(best.values(), key=lambda line: (line["logn"], line["op"], line["lang"]))
+
+
+def check_signatures(lines):
+    """Every harness signs the same reference signature, so every sign check of a degree agrees."""
+    for logn in sorted({line["logn"] for line in lines}):
+        checks = {line["lang"]: line.get("check") for line in lines if line["op"] == "sign" and line["logn"] == logn}
+        if len(set(checks.values())) > 1:
+            sys.exit(f"bench/run: reference signatures differ at logn {logn}: {checks}")
+
+
+class Lock:
+    """An exclusive lock file, so that two runs on one machine do not time each other."""
+
+    def __init__(self, path):
+        self.path = Path(path)
+
+    def __enter__(self):
+        while True:
+            try:
+                descriptor = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                os.write(descriptor, str(os.getpid()).encode())
+                os.close(descriptor)
+                return self
+            except FileExistsError:
+                try:
+                    owner = int(self.path.read_text() or 0)
+                    os.kill(owner, 0)
+                except (ValueError, ProcessLookupError, OSError):
+                    log(f"removing stale lock {self.path}")
+                    self.path.unlink(missing_ok=True)
+                    continue
+                log(f"waiting for {self.path} (pid {owner})")
+                time.sleep(5)
+
+    def __exit__(self, *exception):
+        self.path.unlink(missing_ok=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--params", default="all", choices=["512", "1024", "all"])
+    parser.add_argument("--iterations", type=int, default=30, help="timed samples per operation (default 30)")
+    parser.add_argument("--warmup", type=int, default=10, help="untimed samples first (default 10)")
+    parser.add_argument("--threads", type=int, default=os.cpu_count(), help="batch-verify workers (default: CPUs)")
+    parser.add_argument("--copies", type=int, default=1, help="run everything N times, keep the fastest copy")
+    parser.add_argument("--only", help="comma-separated harnesses (default: all)")
+    parser.add_argument("--skip", help="comma-separated harnesses to leave out")
+    parser.add_argument("--no-build", action="store_true", help="run what is already built")
+    parser.add_argument("--strict", action="store_true", help="fail when a harness fails to build (CI)")
+    parser.add_argument("--pin", help="Linux: taskset -c CPUS for every harness")
+    parser.add_argument("--machine", help="results directory name (default: from the CPU and OS)")
+    parser.add_argument("--out", default=str(BENCH / "results"), help="results root (default bench/results)")
+    parser.add_argument("--lock", default=os.path.join(os.environ.get("TMPDIR", "/tmp") if not WINDOWS else
+                                                       os.environ.get("TEMP", "."), "falcon-bench.lock"))
+    arguments = parser.parse_args()
+    if arguments.iterations < 1 or arguments.copies < 1 or arguments.warmup < 0:
+        parser.error("--iterations and --copies are at least 1, --warmup at least 0")
+    arguments.machine = arguments.machine or machine_slug()
+
+    names = selected(arguments)
+    if arguments.no_build:
+        names = [name for name in names if available(name) is None]
+    else:
+        names = build(names, arguments.strict)
+    if not names:
+        sys.exit("bench/run: no harness to run")
+
+    with Lock(arguments.lock):
+        load_before = load_average()
+        copies = []
+        for copy in range(arguments.copies):
+            log(f"copy {copy + 1} of {arguments.copies}, load average {load_average()}")
+            lines = []
+            for name in names:
+                lines += run_harness(name, arguments)
+            copies.append(lines)
+        load_after = load_average()
+
+    lines = fastest(copies)
+    check_signatures(lines)
+    out = Path(arguments.out) / arguments.machine
+    out.mkdir(parents=True, exist_ok=True)
+    name = commit()
+    (out / f"{name}.jsonl").write_text("".join(json.dumps(line, separators=(",", ":")) + "\n" for line in lines))
+    description = machine(arguments, load_before, load_after, names)
+    (out / f"{name}.machine.json").write_text(json.dumps(description, indent=2) + "\n")
+    log(f"wrote {out / name}.jsonl and .machine.json")
+    for line in lines:
+        print(json.dumps(line, separators=(",", ":")))
+
+
+if __name__ == "__main__":
+    main()
