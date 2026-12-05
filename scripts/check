@@ -31,8 +31,10 @@ cargo_offline=--offline
 if [ "${FALCON_CARGO_OFFLINE:-1}" = 0 ]; then
     cargo_offline=
 fi
-# x86_64-macos runs under Rosetta on Apple silicon only; CI runners without Rosetta skip it.
+# x86_64-macos runs under Rosetta on Apple silicon only; CI runners without Rosetta skip it, and
+# FALCON_ROSETTA=0 skips it anywhere.
 rosetta() {
+    [ "${FALCON_ROSETTA:-1}" != 0 ] || return 1
     [ "$(uname -s)" = Darwin ] && [ "$(uname -m)" = arm64 ] || return 1
     [ -z "${CI:-}" ] || arch -x86_64 /usr/bin/true 2>/dev/null
 }
@@ -43,7 +45,7 @@ done
 if rosetta; then
     step "test x86_64-macos (rosetta) ReleaseFast" "$ZIG" build test -Doptimize=ReleaseFast -Dtarget=x86_64-macos
 else
-    printf 'skip  %-44s not macOS arm64 with Rosetta\n' "test x86_64-macos (rosetta) ReleaseFast"
+    printf 'skip  %-44s not macOS arm64 with Rosetta, or FALCON_ROSETTA=0\n' "test x86_64-macos (rosetta) ReleaseFast"
 fi
 step "build x86_64-linux ReleaseFast" "$ZIG" build -Doptimize=ReleaseFast -Dtarget=x86_64-linux
 step "build aarch64-linux ReleaseFast" "$ZIG" build -Doptimize=ReleaseFast -Dtarget=aarch64-linux
@@ -93,10 +95,10 @@ binding "go bindings" go check_go
 binding "python bindings" python3 check_python
 binding "node bindings (wasm)" node check_node
 check_java() {
-    (cd bindings/java && ZIG="$ZIG" gradle --console=plain --quiet test)
+    (cd bindings/java && FALCON_ZIG="$ZIG" gradle --console=plain --quiet test)
 }
 check_swift() {
-    ZIG="$ZIG" bindings/swift/build-native && (cd bindings/swift && swift test)
+    FALCON_ZIG="$ZIG" bindings/swift/build-native && (cd bindings/swift && swift test)
 }
 check_ruby() {
     "$ZIG" build -Doptimize=ReleaseFast &&

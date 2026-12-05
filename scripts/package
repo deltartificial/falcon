@@ -1,0 +1,582 @@
+#!/usr/bin/env python3
+"""Release packages of the library and of every binding, built from this checkout.
+
+Usage: scripts/package build DIRECTORY [KIND...]   builds the packages into DIRECTORY
+       scripts/package sums DIRECTORY              writes DIRECTORY/SHA256SUMS
+       scripts/package verify DIRECTORY [--swift]  checks every archive's contents and SHA256SUMS
+       scripts/package stage-crates | unstage-crates   the Zig sources in falcon-sys/zig/
+
+Kinds (default: all but swift): c, npm, python, java, dotnet, ruby, rust, solidity, swift.
+- c: falcon-<version>-<target>.tar.gz (.zip for Windows): include/, lib/ (bin/ on Windows), docs/ABI.md.
+- npm: falcon-wasm-<version>.tgz (npm pack).
+- python: fndsa-<version>-py3-none-<platform>.whl per platform, the shared library inside.
+- java: falcon-java-<version>.jar (falcon_jni for every platform) and falcon-kotlin-<version>.jar.
+- dotnet: FnDsa.<version>.nupkg with runtimes/<rid>/native/ for every platform.
+- ruby: fndsa-<version>-<platform>.gem per platform, the shared library inside.
+- rust: falcon-sys-<version>.crate (with the Zig sources) and falcon-<version>.crate.
+- solidity: falcon-solidity-<version>.tar.gz, solidity/src and its README.
+- swift (macOS, or lipo/llvm-lipo on the PATH): falcon-swift-<version>.xcframework.zip, a static
+  CFalcon.xcframework for macOS arm64 and x86_64; its SHA-256 is the binaryTarget checksum.
+
+Natives are cross-compiled by Zig (ReleaseFast, baseline CPU) for FALCON_PACKAGE_PLATFORMS
+(default: linux-x86_64 linux-aarch64 macos-x86_64 macos-aarch64 windows-x86_64), glibc 2.17 and
+macOS 11.0. FALCON_ZIG: the zig binary; FALCON_ZIG_JOBS: zig's -j. Archives written here are
+reproducible: sorted, owner 0, mtime SOURCE_DATE_EPOCH (default: the last commit's time).
+"""
+
+from __future__ import annotations
+
+import gzip
+import hashlib
+import io
+import os
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import tarfile
+import tempfile
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+KINDS = ["c", "npm", "python", "java", "dotnet", "ruby", "rust", "solidity", "swift"]
+DEFAULT_KINDS = [kind for kind in KINDS if kind != "swift"]
+
+
+class Platform:
+    def __init__(self, name, zig, archive, wheel, gem, rid, machine):
+        self.name, self.zig, self.archive, self.wheel, self.gem, self.rid = name, zig, archive, wheel, gem, rid
+        self.machine = machine
+        self.system = name.split("-")[0]
+
+    @property
+    def shared(self) -> str:
+        return {"linux": "lib/libfalcon.so", "macos": "lib/libfalcon.dylib", "windows": "bin/falcon.dll"}[self.system]
+
+    @property
+    def jni(self) -> str:
+        return {"linux": "libfalcon_jni.so", "macos": "libfalcon_jni.dylib", "windows": "falcon_jni.dll"}[self.system]
+
+
+PLATFORMS = {
+    platform.name: platform
+    for platform in [
+        Platform("linux-x86_64", "x86_64-linux-gnu.2.17", "x86_64-linux-gnu", "manylinux_2_17_x86_64.manylinux2014_x86_64",
+                 "x86_64-linux-gnu", "linux-x64", "elf-x86_64"),
+        Platform("linux-aarch64", "aarch64-linux-gnu.2.17", "aarch64-linux-gnu", "manylinux_2_17_aarch64.manylinux2014_aarch64",
+                 "aarch64-linux-gnu", "linux-arm64", "elf-aarch64"),
+        Platform("macos-x86_64", "x86_64-macos.11.0", "x86_64-macos", "macosx_11_0_x86_64", "x86_64-darwin", "osx-x64",
+                 "macho-x86_64"),
+        Platform("macos-aarch64", "aarch64-macos.11.0", "aarch64-macos", "macosx_11_0_arm64", "arm64-darwin", "osx-arm64",
+                 "macho-arm64"),
+        Platform("windows-x86_64", "x86_64-windows-gnu", "x86_64-windows", "win_amd64", "x64-mingw-ucrt", "win-x64",
+                 "pe-x86_64"),
+    ]
+}
+
+
+def fail(message: str) -> None:
+    print(f"package: {message}", file=sys.stderr)
+    sys.exit(1)
+
+
+def run(command, cwd=ROOT, env=None) -> None:
+    print("+", " ".join(str(part) for part in command), flush=True)
+    merged = dict(os.environ, **(env or {}))
+    if subprocess.run([str(part) for part in command], cwd=cwd, env=merged).returncode != 0:
+        fail(f"failed: {' '.join(str(part) for part in command)}")
+
+
+def tool(*names: str) -> str:
+    for name in names:
+        found = shutil.which(name)
+        if found:
+            return found
+    fail(f"{' or '.join(names)} not found")
+
+
+def version() -> str:
+    return subprocess.run([ROOT / "scripts/version"], capture_output=True, text=True, check=True).stdout.strip()
+
+
+def epoch() -> int:
+    if os.environ.get("SOURCE_DATE_EPOCH"):
+        return int(os.environ["SOURCE_DATE_EPOCH"])
+    result = subprocess.run(["git", "log", "-1", "--format=%ct"], cwd=ROOT, capture_output=True, text=True)
+    return int(result.stdout.strip() or 0)
+
+
+def platforms() -> list[Platform]:
+    names = os.environ.get("FALCON_PACKAGE_PLATFORMS", " ".join(PLATFORMS)).split()
+    for name in names:
+        if name not in PLATFORMS:
+            fail(f"unknown platform {name} (FALCON_PACKAGE_PLATFORMS: {' '.join(PLATFORMS)})")
+    return [PLATFORMS[name] for name in names]
+
+
+def zig() -> str:
+    return os.environ.get("FALCON_ZIG", "zig")
+
+
+def zig_jobs() -> list[str]:
+    jobs = os.environ.get("FALCON_ZIG_JOBS", "")
+    return [f"-j{jobs}"] if jobs else []
+
+
+# Reproducible archives of a directory tree: sorted, owner 0, one mtime, 0644 or 0755.
+def files_of(directory: Path) -> list[Path]:
+    return sorted(path for path in directory.rglob("*") if path.is_file())
+
+
+def mode_of(path: Path) -> int:
+    return 0o755 if os.access(path, os.X_OK) else 0o644
+
+
+def write_tar_gz(archive: Path, directory: Path, prefix: str) -> None:
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w", format=tarfile.PAX_FORMAT) as tar:
+        for path in files_of(directory):
+            info = tarfile.TarInfo(f"{prefix}/{path.relative_to(directory).as_posix()}")
+            info.size, info.mtime, info.mode = path.stat().st_size, epoch(), mode_of(path)
+            info.uid = info.gid = 0
+            info.uname = info.gname = ""
+            with path.open("rb") as handle:
+                tar.addfile(info, handle)
+    with archive.open("wb") as raw, gzip.GzipFile(fileobj=raw, mode="wb", mtime=0, filename="") as compressed:
+        compressed.write(buffer.getvalue())
+
+
+def write_zip(archive: Path, directory: Path, prefix: str) -> None:
+    import time
+
+    stamp = time.gmtime(max(epoch(), 315532800))[:6]
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as handle:
+        for path in files_of(directory):
+            info = zipfile.ZipInfo(f"{prefix}/{path.relative_to(directory).as_posix()}", stamp)
+            info.external_attr = (0o100000 | mode_of(path)) << 16
+            info.compress_type = zipfile.ZIP_DEFLATED
+            handle.writestr(info, path.read_bytes())
+
+
+class Builder:
+    def __init__(self, out: Path, work: Path):
+        self.out, self.work, self.version = out, work, version()
+        self.natives: dict[str, Path] = {}
+
+    def native(self, platform: Platform) -> Path:
+        """zig build for the platform into a prefix of the work directory, once."""
+        if platform.name not in self.natives:
+            prefix = self.work / "zig" / platform.name
+            run([zig(), "build", "-Doptimize=ReleaseFast", f"-Dtarget={platform.zig}", "-Dcpu=baseline",
+                 "--prefix", prefix, *zig_jobs()])
+            self.natives[platform.name] = prefix
+        return self.natives[platform.name]
+
+    def c(self) -> None:
+        for platform in platforms():
+            name = f"falcon-{self.version}-{platform.archive}"
+            stage = self.work / "c" / name
+            shutil.copytree(self.native(platform), stage)
+            (stage / "docs").mkdir()
+            shutil.copy(ROOT / "docs/ABI.md", stage / "docs/ABI.md")
+            if platform.system == "windows":
+                write_zip(self.out / f"{name}.zip", stage, name)
+            else:
+                write_tar_gz(self.out / f"{name}.tar.gz", stage, name)
+
+    def npm(self) -> None:
+        node = ROOT / "bindings/node"
+        run([tool("node"), "build.mjs"], cwd=node)
+        run([tool("npm"), "pack", "--pack-destination", self.out], cwd=node)
+
+    def python(self) -> None:
+        python = ROOT / "bindings/python"
+        for platform in platforms():
+            for stale in ["build", "fndsa.egg-info"]:
+                shutil.rmtree(python / stale, ignore_errors=True)
+            run([sys.executable, "-m", "pip", "wheel", "--no-deps", "--wheel-dir", self.out, python],
+                env={"FALCON_ZIG": zig(), "FALCON_ZIG_TARGET": platform.zig, "FALCON_WHEEL_PLATFORM": platform.wheel,
+                     "SOURCE_DATE_EPOCH": str(epoch())})
+        for stale in ["build", "fndsa.egg-info"]:
+            shutil.rmtree(python / stale, ignore_errors=True)
+
+    def java(self) -> None:
+        java = ROOT / "bindings/java"
+        names = ",".join(platform.name for platform in platforms())
+        run([tool("gradle"), "--console=plain", "--quiet", "--no-configuration-cache", "clean", ":falcon:jar",
+             ":falcon-kotlin:jar", f"-PfalconPlatforms={names}"], cwd=java, env={"FALCON_ZIG": zig()})
+        shutil.copy(java / f"falcon/build/libs/falcon-{self.version}.jar", self.out / f"falcon-java-{self.version}.jar")
+        shutil.copy(java / f"falcon-kotlin/build/libs/falcon-kotlin-{self.version}.jar",
+                    self.out / f"falcon-kotlin-{self.version}.jar")
+
+    def dotnet(self) -> None:
+        runtimes = self.work / "dotnet-runtimes"
+        for platform in platforms():
+            native = runtimes / platform.rid / "native"
+            native.mkdir(parents=True)
+            shutil.copy(self.native(platform) / platform.shared, native)
+        run([tool("dotnet"), "pack", "Falcon", "-c", "Release", "-o", self.out, f"-p:FalconRuntimesDir={runtimes}",
+             "-p:ContinuousIntegrationBuild=true", "--nologo"], cwd=ROOT / "bindings/dotnet")
+
+    def ruby(self) -> None:
+        ruby = ROOT / "bindings/ruby"
+        gem = tool("gem")
+        try:
+            for platform in platforms():
+                clear_ruby_libraries()
+                shutil.copy(self.native(platform) / platform.shared, ruby / "lib")
+                run([gem, "build", "fndsa.gemspec"], cwd=ruby,
+                    env={"FALCON_GEM_PLATFORM": platform.gem, "SOURCE_DATE_EPOCH": str(epoch())})
+                built = ruby / f"fndsa-{self.version}-{platform.gem}.gem"
+                if not built.exists():
+                    fail(f"gem build wrote no {built.name}")
+                shutil.move(built, self.out / built.name)
+        finally:
+            clear_ruby_libraries()
+
+    def rust(self) -> None:
+        stage_crates()
+        try:
+            offline = ["--offline"] if os.environ.get("FALCON_CARGO_OFFLINE", "0") == "1" else []
+            run([tool("cargo"), "package", "--workspace", "--allow-dirty", "--locked", *offline],
+                cwd=ROOT / "bindings/rust", env={"FALCON_ZIG": zig(), "RUSTC_WRAPPER": ""})
+        finally:
+            unstage_crates()
+        for name in ["falcon-sys", "falcon"]:
+            shutil.copy(ROOT / f"bindings/rust/target/package/{name}-{self.version}.crate", self.out)
+
+    def solidity(self) -> None:
+        name = f"falcon-solidity-{self.version}"
+        stage = self.work / "solidity" / name
+        shutil.copytree(ROOT / "solidity/src", stage / "src")
+        shutil.copy(ROOT / "solidity/README.md", stage / "README.md")
+        write_tar_gz(self.out / f"{name}.tar.gz", stage, name)
+
+    def swift(self) -> None:
+        lipo = tool("lipo", "llvm-lipo", "llvm-lipo-18", "llvm-lipo-17")
+        framework = self.work / "swift" / "CFalcon.xcframework"
+        library = framework / "macos-arm64_x86_64"
+        (library / "Headers").mkdir(parents=True)
+        archives = [self.native(PLATFORMS[name]) / "lib/libfalcon.a" for name in ["macos-aarch64", "macos-x86_64"]]
+        run([lipo, "-create", *archives, "-output", library / "libfalcon.a"])
+        shutil.copy(ROOT / "include/falcon.h", library / "Headers/falcon.h")
+        (library / "Headers/module.modulemap").write_text(
+            'module CFalcon {\n    header "falcon.h"\n    export *\n}\n')
+        (framework / "Info.plist").write_text(XCFRAMEWORK_PLIST)
+        write_zip(self.out / f"falcon-swift-{self.version}.xcframework.zip", framework, "CFalcon.xcframework")
+
+
+XCFRAMEWORK_PLIST = """<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>AvailableLibraries</key>
+	<array>
+		<dict>
+			<key>BinaryPath</key>
+			<string>libfalcon.a</string>
+			<key>HeadersPath</key>
+			<string>Headers</string>
+			<key>LibraryIdentifier</key>
+			<string>macos-arm64_x86_64</string>
+			<key>LibraryPath</key>
+			<string>libfalcon.a</string>
+			<key>SupportedArchitectures</key>
+			<array>
+				<string>arm64</string>
+				<string>x86_64</string>
+			</array>
+			<key>SupportedPlatform</key>
+			<string>macos</string>
+		</dict>
+	</array>
+	<key>CFBundlePackageType</key>
+	<string>XFWK</string>
+	<key>XCFrameworkFormatVersion</key>
+	<string>1.0</string>
+</dict>
+</plist>
+"""
+
+
+def clear_ruby_libraries() -> None:
+    for path in (ROOT / "bindings/ruby/lib").glob("*"):
+        if path.suffix in {".so", ".dylib", ".dll"}:
+            path.unlink()
+
+
+CRATE_SOURCES = ["build.zig", "build.zig.zon", "src", "include"]
+
+
+def stage_crates() -> None:
+    """The Zig sources the packaged falcon-sys builds from, in bindings/rust/falcon-sys/zig/."""
+    staged = ROOT / "bindings/rust/falcon-sys/zig"
+    unstage_crates()
+    staged.mkdir()
+    for name in CRATE_SOURCES:
+        source = ROOT / name
+        if source.is_dir():
+            shutil.copytree(source, staged / name)
+        else:
+            shutil.copy(source, staged / name)
+
+
+def unstage_crates() -> None:
+    shutil.rmtree(ROOT / "bindings/rust/falcon-sys/zig", ignore_errors=True)
+
+
+def build(out: Path, kinds: list[str]) -> None:
+    for kind in kinds:
+        if kind not in KINDS:
+            fail(f"unknown kind {kind} ({' '.join(KINDS)})")
+    out.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="falcon-package-") as work:
+        builder = Builder(out.resolve(), Path(work))
+        for kind in kinds:
+            print(f"== {kind}", flush=True)
+            getattr(builder, kind)()
+
+
+def sums(out: Path) -> None:
+    lines = []
+    for path in sorted(out.iterdir()):
+        if path.is_file() and path.name != "SHA256SUMS":
+            lines.append(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n")
+    (out / "SHA256SUMS").write_text("".join(lines))
+    print("".join(lines), end="")
+
+
+# Verification: the set of files, the entries of every archive, the machine of every library.
+def machine(data: bytes) -> str:
+    if data[:4] == b"\x7fELF":
+        return {0x3E: "elf-x86_64", 0xB7: "elf-aarch64"}.get(struct.unpack_from("<H", data, 18)[0], "elf-other")
+    if data[:4] == b"\xcf\xfa\xed\xfe":
+        return {0x01000007: "macho-x86_64", 0x0100000C: "macho-arm64"}.get(struct.unpack_from("<I", data, 4)[0],
+                                                                          "macho-other")
+    if data[:2] == b"MZ":
+        offset = struct.unpack_from("<I", data, 0x3C)[0]
+        if data[offset:offset + 4] == b"PE\0\0":
+            return {0x8664: "pe-x86_64"}.get(struct.unpack_from("<H", data, offset + 4)[0], "pe-other")
+    if data[:4] == b"\0asm":
+        return "wasm"
+    if data[:8] == b"!<arch>\n":
+        return "archive"
+    if data[:4] == b"\xca\xfe\xba\xbe":
+        return "fat"
+    return "unknown"
+
+
+def macos_minimum(data: bytes) -> str | None:
+    """minos of LC_BUILD_VERSION in a 64-bit Mach-O image."""
+    commands = struct.unpack_from("<I", data, 16)[0]
+    offset = 32
+    for _ in range(commands):
+        command, size = struct.unpack_from("<II", data, offset)
+        if command == 0x32:
+            minimum = struct.unpack_from("<I", data, offset + 12)[0]
+            return f"{minimum >> 16}.{(minimum >> 8) & 0xFF}"
+        offset += size
+    return None
+
+
+class Archive:
+    """The files of a tar, zip or gem (its data.tar.gz) archive, by name."""
+
+    def __init__(self, path: Path):
+        self.path = path
+        self.files: dict[str, bytes] = {}
+        if path.suffix in {".zip", ".whl", ".jar", ".nupkg"}:
+            with zipfile.ZipFile(path) as handle:
+                for info in handle.infolist():
+                    if not info.is_dir():
+                        self.files[info.filename] = handle.read(info)
+        elif path.suffix == ".gem":
+            with tarfile.open(path) as outer:
+                data = outer.extractfile("data.tar.gz").read()
+                self.outer = sorted(member.name for member in outer.getmembers())
+            self._tar(tarfile.open(fileobj=io.BytesIO(data)))
+        else:
+            self._tar(tarfile.open(path))
+
+    def _tar(self, handle: tarfile.TarFile) -> None:
+        with handle:
+            for member in handle.getmembers():
+                if member.isfile():
+                    self.files[member.name] = handle.extractfile(member).read()
+                elif not member.isdir():
+                    fail(f"{self.path.name}: {member.name} is neither a file nor a directory")
+
+
+class Verifier:
+    def __init__(self, out: Path, swift: bool):
+        self.out, self.version, self.errors = out, version(), []
+        self.expected: dict[str, callable] = {}
+        v = self.version
+        for platform in platforms():
+            if platform.system == "windows":
+                self.expected[f"falcon-{v}-{platform.archive}.zip"] = lambda a, p=platform: self.c(a, p)
+            else:
+                self.expected[f"falcon-{v}-{platform.archive}.tar.gz"] = lambda a, p=platform: self.c(a, p)
+            self.expected[f"fndsa-{v}-py3-none-{platform.wheel}.whl"] = lambda a, p=platform: self.wheel(a, p)
+            self.expected[f"fndsa-{v}-{platform.gem}.gem"] = lambda a, p=platform: self.gem(a, p)
+        self.expected[f"falcon-wasm-{v}.tgz"] = self.npm
+        self.expected[f"falcon-java-{v}.jar"] = self.java
+        self.expected[f"falcon-kotlin-{v}.jar"] = self.kotlin
+        self.expected[f"FnDsa.{v}.nupkg"] = self.nupkg
+        self.expected[f"falcon-sys-{v}.crate"] = self.sys_crate
+        self.expected[f"falcon-{v}.crate"] = self.crate
+        self.expected[f"falcon-solidity-{v}.tar.gz"] = self.solidity
+        if swift:
+            self.expected[f"falcon-swift-{v}.xcframework.zip"] = self.swift
+
+    def error(self, message: str) -> None:
+        self.errors.append(message)
+
+    def entries(self, archive: Archive, required: set[str], allowed: str = r"(?!)") -> None:
+        """Exactly the required files, plus any matching the allowed pattern."""
+        names = set(archive.files)
+        for name in sorted(required - names):
+            self.error(f"{archive.path.name}: missing {name}")
+        for name in sorted(names - required):
+            if not re.fullmatch(allowed, name):
+                self.error(f"{archive.path.name}: stray {name}")
+
+    def library(self, archive: Archive, name: str, expected: str) -> None:
+        data = archive.files.get(name)
+        if data is None:
+            return
+        found = machine(data)
+        if found != expected:
+            self.error(f"{archive.path.name}: {name} is {found}, expected {expected}")
+        elif expected.startswith("macho") and macos_minimum(data) != "11.0":
+            self.error(f"{archive.path.name}: {name} targets macOS {macos_minimum(data)}, expected 11.0")
+
+    def c(self, archive: Archive, platform: Platform) -> None:
+        prefix = f"falcon-{self.version}-{platform.archive}"
+        names = ["include/falcon.h", "docs/ABI.md"]
+        if platform.system == "windows":
+            names += ["lib/falcon_static.lib", "lib/falcon.lib", "bin/falcon.dll", "bin/falcon.pdb"]
+        else:
+            names += ["lib/libfalcon.a", platform.shared]
+        self.entries(archive, {f"{prefix}/{name}" for name in names})
+        self.library(archive, f"{prefix}/{platform.shared}", platform.machine)
+        if archive.files.get(f"{prefix}/include/falcon.h") != (ROOT / "include/falcon.h").read_bytes():
+            self.error(f"{archive.path.name}: include/falcon.h differs from the repository's")
+
+    def wheel(self, archive: Archive, platform: Platform) -> None:
+        library = Path(platform.shared).name
+        info = f"fndsa-{self.version}.dist-info"
+        self.entries(archive, {"fndsa/__init__.py", "fndsa/py.typed", f"fndsa/{library}", f"{info}/METADATA",
+                               f"{info}/WHEEL", f"{info}/RECORD", f"{info}/top_level.txt"})
+        self.library(archive, f"fndsa/{library}", platform.machine)
+        wheel = archive.files.get(f"{info}/WHEEL", b"").decode()
+        if f"Tag: py3-none-{platform.wheel.split('.')[0]}" not in wheel or "Root-Is-Purelib: false" not in wheel:
+            self.error(f"{archive.path.name}: WHEEL has no py3-none-{platform.wheel} platform tag:\n{wheel}")
+
+    def gem(self, archive: Archive, platform: Platform) -> None:
+        library = Path(platform.shared).name
+        if archive.outer != ["checksums.yaml.gz", "data.tar.gz", "metadata.gz"]:
+            self.error(f"{archive.path.name}: entries {archive.outer}")
+        self.entries(archive, {"README.md", "lib/fndsa.rb", "lib/fndsa/version.rb", f"lib/{library}"})
+        self.library(archive, f"lib/{library}", platform.machine)
+
+    def npm(self, archive: Archive) -> None:
+        self.entries(archive, {"package/package.json", "package/falcon.js", "package/falcon.d.ts",
+                               "package/wasm/falcon.wasm", "package/README.md"})
+        self.library(archive, "package/wasm/falcon.wasm", "wasm")
+
+    def java(self, archive: Archive) -> None:
+        natives = {f"falcon/native/{platform.name}/{platform.jni}" for platform in platforms()}
+        self.entries(archive, {"META-INF/MANIFEST.MF", "falcon/Falcon.class", "falcon/Native.class"} | natives,
+                     r"falcon/[A-Za-z$]+\.class")
+        for platform in platforms():
+            self.library(archive, f"falcon/native/{platform.name}/{platform.jni}", platform.machine)
+
+    def kotlin(self, archive: Archive) -> None:
+        self.entries(archive, {"META-INF/MANIFEST.MF", "falcon/kotlin/FalconKt.class"},
+                     r"META-INF/[\w.-]+\.kotlin_module|falcon/kotlin/[A-Za-z$]+\.class")
+
+    def nupkg(self, archive: Archive) -> None:
+        natives = {f"runtimes/{platform.rid}/native/{Path(platform.shared).name}" for platform in platforms()}
+        self.entries(archive, {"_rels/.rels", "FnDsa.nuspec", "[Content_Types].xml", "README.md",
+                               "lib/net10.0/FnDsa.dll", "lib/net10.0/FnDsa.xml"} | natives,
+                     r"package/services/metadata/core-properties/\w+\.psmdcp")
+        for platform in platforms():
+            self.library(archive, f"runtimes/{platform.rid}/native/{Path(platform.shared).name}", platform.machine)
+
+    def sys_crate(self, archive: Archive) -> None:
+        prefix = re.escape(f"falcon-sys-{self.version}")
+        required = {f"falcon-sys-{self.version}/{name}" for name in
+                    ["Cargo.toml", "Cargo.toml.orig", "build.rs", "src/lib.rs", "tests/header.rs", "zig/build.zig",
+                     "zig/build.zig.zon", "zig/include/falcon.h", "zig/src/root.zig", "zig/src/ffi.zig"]}
+        self.entries(archive, required, rf"{prefix}/(Cargo\.lock|\.cargo_vcs_info\.json|zig/src/[\w/]+\.zig)")
+
+    def crate(self, archive: Archive) -> None:
+        prefix = re.escape(f"falcon-{self.version}")
+        required = {f"falcon-{self.version}/{name}" for name in ["Cargo.toml", "Cargo.toml.orig", "src/lib.rs"]}
+        self.entries(archive, required, rf"{prefix}/(Cargo\.lock|\.cargo_vcs_info\.json|tests/[\w/]+\.rs|examples/\w+\.rs)")
+
+    def solidity(self, archive: Archive) -> None:
+        name = f"falcon-solidity-{self.version}"
+        sources = {f"{name}/{path.relative_to(ROOT / 'solidity').as_posix()}"
+                   for path in files_of(ROOT / "solidity/src")}
+        self.entries(archive, {f"{name}/README.md"} | sources)
+
+    def swift(self, archive: Archive) -> None:
+        library = "CFalcon.xcframework/macos-arm64_x86_64"
+        self.entries(archive, {"CFalcon.xcframework/Info.plist", f"{library}/libfalcon.a",
+                               f"{library}/Headers/falcon.h", f"{library}/Headers/module.modulemap"})
+        self.library(archive, f"{library}/libfalcon.a", "fat")
+
+    def run(self) -> None:
+        present = {path.name for path in self.out.iterdir() if path.is_file()} - {"SHA256SUMS"}
+        for name in sorted(set(self.expected) - present):
+            self.error(f"missing {name}")
+        for name in sorted(present - set(self.expected)):
+            self.error(f"stray {name}")
+        for name in sorted(present & set(self.expected)):
+            self.expected[name](Archive(self.out / name))
+            print(f"ok    {name}")
+        self.sums(present)
+        for message in self.errors:
+            print(f"error {message}", file=sys.stderr)
+        if self.errors:
+            sys.exit(1)
+
+    def sums(self, present: set[str]) -> None:
+        path = self.out / "SHA256SUMS"
+        if not path.exists():
+            self.error("missing SHA256SUMS")
+            return
+        listed = {}
+        for line in path.read_text().splitlines():
+            digest, _, name = line.partition("  ")
+            listed[name] = digest
+        if set(listed) != present:
+            self.error(f"SHA256SUMS lists {sorted(set(listed) ^ present)} wrongly")
+        for name, digest in listed.items():
+            if (self.out / name).is_file() and hashlib.sha256((self.out / name).read_bytes()).hexdigest() != digest:
+                self.error(f"SHA256SUMS: {name} does not match")
+        print("ok    SHA256SUMS")
+
+
+def main(arguments: list[str]) -> None:
+    if len(arguments) >= 2 and arguments[0] == "build":
+        build(Path(arguments[1]), arguments[2:] or DEFAULT_KINDS)
+    elif len(arguments) == 2 and arguments[0] == "sums":
+        sums(Path(arguments[1]))
+    elif len(arguments) in (2, 3) and arguments[0] == "verify" and arguments[2:] in ([], ["--swift"]):
+        Verifier(Path(arguments[1]), swift=arguments[2:] == ["--swift"]).run()
+    elif arguments == ["stage-crates"]:
+        stage_crates()
+    elif arguments == ["unstage-crates"]:
+        unstage_crates()
+    else:
+        print(__doc__, file=sys.stderr)
+        sys.exit(2)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

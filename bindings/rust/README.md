@@ -33,6 +33,7 @@ root, installing into `OUT_DIR`. Targets: `{aarch64,x86_64}-apple-darwin` and
 | Variable | Effect |
 | --- | --- |
 | `FALCON_ZIG` | zig binary (default `zig`, version in `build.zig.zon`) |
+| `FALCON_ZIG_JOBS` | passed to zig as `-j<N>`, the most concurrent jobs |
 | `FALCON_ZIG_TARGET` | Zig `-Dtarget`, for a cargo target without a mapping |
 | `FALCON_LIB_DIR` | link the prebuilt `libfalcon.a` of this directory, without Zig |
 
@@ -41,3 +42,8 @@ cd bindings/rust
 cargo test --all-features
 cargo run --release --example bench   # this crate against fn-dsa
 ```
+
+From git: `falcon = { git = "https://github.com/deltartificial/falcon" }` (Zig on the PATH).
+`scripts/package rust` copies the Zig sources into `falcon-sys/zig/` and runs `cargo package`: the
+packaged `falcon-sys` builds them from there. Overhead per call:
+[docs/BINDINGS.md](../../docs/BINDINGS.md).

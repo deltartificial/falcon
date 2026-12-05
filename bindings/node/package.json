@@ -2,7 +2,11 @@
   "name": "falcon-wasm",
   "version": "0.0.1",
   "description": "FN-DSA (Falcon) signatures: the Zig library compiled to WebAssembly",
-  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/deltartificial/falcon.git",
+    "directory": "bindings/node"
+  },
   "type": "module",
   "exports": {
     ".": {
@@ -19,7 +23,8 @@
     "node": ">=20"
   },
   "scripts": {
-    "build": "cd ../.. && zig build wasm --prefix bindings/node",
+    "build": "node build.mjs",
+    "browser": "node browser/run.mjs",
     "test": "node --test test/*.test.js",
     "bench": "node bench.js"
   }

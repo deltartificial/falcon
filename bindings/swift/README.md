@@ -28,7 +28,7 @@ takes packages from the root of a repository only, so use a clone as a local dep
 come from the repository's tags.
 
 ```sh
-bindings/swift/build-native   # ZIG: the zig binary
+bindings/swift/build-native   # FALCON_ZIG: the zig binary, FALCON_ZIG_JOBS: zig's -j
 cd bindings/swift
 swift test                    # Swift Testing: vectors, round trips, negatives, batch
 swift run -c release falcon-bench
@@ -38,7 +38,15 @@ swift run -c release falcon-bench
 .package(path: "../falcon/bindings/swift") // after build-native in the clone
 ```
 
+Releases ship `falcon-swift-<version>.xcframework.zip`: `CFalcon.xcframework`, the static library
+for macOS 11.0 (arm64 and x86_64) with `falcon.h` and its module map. A package can take it as
+`.binaryTarget(name: "CFalcon", url: "<release URL>", checksum: "<its SHA-256, in the release
+notes>")` and build `Sources/Falcon/Falcon.swift` in a target depending on it. There is no
+`Package.swift` at the repository root: [docs/RELEASE.md](../../docs/RELEASE.md) says why.
+
 ## Overhead
+
+With every binding in [docs/BINDINGS.md](../../docs/BINDINGS.md).
 
 `falcon-bench` times the calls of [`bindings/bench.c`](../bench.c) (decoded keys, "message", empty
 context, raw; best of 5 rounds), both linked against the same `libfalcon.a`, best of 6 alternating

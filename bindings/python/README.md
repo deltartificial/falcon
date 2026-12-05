@@ -31,4 +31,12 @@ zig build -Doptimize=ReleaseFast        # at the repository root
 cd bindings/python
 python3 -m unittest discover -s tests   # vectors, round trips, negatives, batch
 pip install .                           # setup.py runs zig build (FALCON_ZIG) and bundles the library
+pip install "git+https://github.com/deltartificial/falcon#subdirectory=bindings/python"  # the same, from git
 ```
+
+`setup.py` honours `FALCON_ZIG` (the zig binary), `FALCON_ZIG_JOBS` (zig's `-j`),
+`FALCON_ZIG_TARGET` (a Zig `-Dtarget`) and `FALCON_WHEEL_PLATFORM` (the wheel's platform tag).
+Wheels are `py3-none-<platform>`: no extension module, so one wheel serves every Python 3.9 or
+later. Releases ship them for manylinux 2.17 x86_64 and aarch64, macOS 11.0 x86_64 and arm64 and
+Windows x86_64 (`scripts/package python`). Overhead per call:
+[docs/BINDINGS.md](../../docs/BINDINGS.md).

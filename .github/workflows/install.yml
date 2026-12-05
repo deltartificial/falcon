@@ -1,0 +1,145 @@
+name: install
+
+# Every binding installed from git as a user would (tests/install/run: a cargo git dependency, a
+# Go module replace after go generate, pip install git+...#subdirectory, an npm pack tarball, a
+# Gradle composite build, a SwiftPM path dependency, gem build and install, a local NuGet feed),
+# each running a consumer that generates a key, signs and verifies. Plus the browser check of the
+# WebAssembly package in headless Chrome.
+on:
+  pull_request:
+    paths:
+      - .github/workflows/install.yml
+      - .github/workflows/release.yml
+      - bindings/**
+      - tests/install/**
+      - scripts/package
+      - scripts/release-check
+      - scripts/version
+      - build.zig
+      - build.zig.zon
+      - include/**
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  ZIG_VERSION: 0.15.2
+
+jobs:
+  git:
+    name: ${{ matrix.binding }} from git (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # Windows: no Rust (falcon-sys/build.rs maps no Windows target), Go (cgo) or Swift.
+        os: [ubuntu-latest, macos-15, windows-latest]
+        binding: [rust, go, python, node, java, swift, ruby, dotnet]
+        exclude:
+          - { os: windows-latest, binding: rust }
+          - { os: windows-latest, binding: go }
+          - { os: windows-latest, binding: swift }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: ${{ env.ZIG_VERSION }}
+          cache-key: install-${{ matrix.binding }}
+      - name: Rust stable
+        if: matrix.binding == 'rust'
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: matrix.binding == 'go'
+        with:
+          go-version: "1.24"
+          cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: matrix.binding == 'python'
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: matrix.binding == 'node'
+        with:
+          node-version: "24"
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        if: matrix.binding == 'java'
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        if: matrix.binding == 'java'
+        with:
+          gradle-version: "9.8.2"
+      - uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7 # v1.348.0
+        if: matrix.binding == 'ruby'
+        with:
+          ruby-version: "3.4"
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        if: matrix.binding == 'dotnet'
+        with:
+          dotnet-version: "10.0.x"
+      # The commit under test on a branch, so that every tool's clone of the repository has it.
+      - name: Branch at the commit under test
+        run: git switch --quiet -c install-under-test
+      - name: tests/install/run ${{ matrix.binding }}
+        env:
+          BINDING: ${{ matrix.binding }}
+          FALCON_ZIG_JOBS: "4"
+        run: tests/install/run "$BINDING"
+
+  # bindings/node/browser in headless Chrome (the runner's Google Chrome, driven by playwright-core).
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: ${{ env.ZIG_VERSION }}
+          cache-key: install-browser
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - name: Browser check
+        working-directory: bindings/node
+        run: |
+          npm run build
+          npm install --no-save --no-package-lock --no-audit --no-fund playwright-core@1.65.2
+          google-chrome --version
+          npm run browser
+
+  # Single check for branch protection.
+  install-success:
+    name: install-success
+    if: always()
+    needs: [git, browser]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: All installs passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "results: $RESULTS"
+          for result in $RESULTS; do
+            [ "$result" = success ] || exit 1
+          done
