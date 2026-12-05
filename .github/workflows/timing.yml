@@ -48,7 +48,7 @@ jobs:
       - name: CPU
         run: (grep -m1 '^model name' /proc/cpuinfo || sysctl -n machdep.cpu.brand_string || true) 2>/dev/null
       - name: control (must be flagged)
-        run: zig build dudect -- --logn 9 --measurements 50000 --control
+        run: zig build dudect -- --logn 9 --measurements 200000 --control
       - name: Falcon-512
         run: zig build dudect -- --logn 9 --measurements 300000
       - name: Falcon-1024

@@ -35,7 +35,9 @@ same key in both classes. Decoding writes the working key the same way for every
 
 `--control` adds, after each signature and inside the timed region, a loop of 1 024 × |f[0]|
 iterations: a deliberate key-dependent delay of a few hundred nanoseconds, about 0.3 % of a
-Falcon-512 signature. The harness must flag it (the run exits non-zero otherwise).
+Falcon-512 signature. The harness must flag it (the run exits non-zero otherwise). On the shared
+CI runners the timings are noisier: 50 000 measurements gave |t| near 8, short of the threshold
+of 10, so CI runs the control with 200 000.
 
 ## Results
 
