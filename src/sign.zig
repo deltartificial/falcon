@@ -193,6 +193,7 @@ pub const SigningKey = struct {
             return error.SigningFailed;
         }
         if (fault.enabled) fault.inject(.signature, signature);
+        if (fault.unhardened) return;
         if (!self.public_key.verifyMu(signature, &mu)) {
             @memset(signature, 0);
             return error.FaultDetected;

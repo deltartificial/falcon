@@ -3,7 +3,17 @@
 //! leaves it off.
 const std = @import("std");
 
-pub const enabled: bool = @import("fault_options").enabled;
+const options = @import("fault_options");
+
+pub const enabled: bool = options.enabled;
+
+/// For the benchmark harness of `bench/zig` only: signatures are released without the check of
+/// `SigningKey.sign`, to time what the check costs. Every other build of the library leaves it off.
+pub const unhardened: bool = @hasDecl(options, "unhardened") and options.unhardened;
+
+comptime {
+    std.debug.assert(!(enabled and unhardened));
+}
 
 /// Buffers a fault can land in while signing.
 pub const Site = enum { s2, sampled, signature, basis };
