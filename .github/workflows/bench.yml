@@ -1,0 +1,100 @@
+name: bench
+
+# The cross-language benchmark of docs/BENCH.md on GitHub-hosted runners: bench/run builds every
+# harness whose toolchain the runner has, runs them 3 times and keeps the fastest copy of each
+# line; bench/charts draws them. Results and charts are the artifact bench-<machine>. Shared
+# runners are noisy: these numbers compare languages on one runner, not runners with each other.
+# Not a gate: no required check depends on it, and pull requests run it only when they touch the
+# benchmark.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - .github/workflows/bench.yml
+      - bench/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  ZIG_VERSION: 0.15.2
+
+jobs:
+  bench:
+    name: bench (${{ matrix.machine }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, machine: github-linux-x86_64 }
+          - { os: ubuntu-24.04-arm, machine: github-linux-arm64 }
+          # macos-15, not macos-latest: Zig 0.15.2 cannot link against the macOS 26 SDK.
+          - { os: macos-15, machine: github-macos-arm64 }
+          # Windows: no Rust, Go, Swift or native Node harness (bench/run skips them).
+          - { os: windows-latest, machine: github-windows-x86_64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: ${{ env.ZIG_VERSION }}
+          cache-key: bench
+      - name: Fresh local Zig cache
+        run: echo "ZIG_LOCAL_CACHE_DIR=$RUNNER_TEMP/zig-local-cache" >>"$GITHUB_ENV"
+      - name: Rust stable
+        if: runner.os != 'Windows'
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: runner.os != 'Windows'
+        with:
+          go-version: "1.24"
+          cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          gradle-version: "9.8.2"
+      - uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7 # v1.348.0
+        with:
+          ruby-version: "3.4"
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: "10.0.x"
+      - name: bench/run
+        env:
+          MACHINE: ${{ matrix.machine }}
+        run: |
+          python bench/run --strict --copies 3 --machine "$MACHINE" --out "$RUNNER_TEMP/bench/results"
+      - name: bench/charts
+        run: python bench/charts --results "$RUNNER_TEMP/bench/results" --out "$RUNNER_TEMP/bench/charts"
+      - name: Summary
+        run: cat "$RUNNER_TEMP/bench/charts/README.md" >>"$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bench-${{ matrix.machine }}
+          path: ${{ runner.temp }}/bench
+          if-no-files-found: error
