@@ -31,15 +31,24 @@ bench/charts                               # docs/charts from the latest result 
 | `ruby` | `bench/ruby` | the fiddle binding of `bindings/ruby` |
 | `dotnet` | `bench/dotnet` | the `FnDsa` project of `bindings/dotnet` (`LibraryImport`) |
 
-Every harness uses the binding's public API as an application would. Where that API does more
-than the C call, the extra work is part of the time:
+Every harness uses the binding's public API as an application would, through the fastest path
+that API offers for the work timed, so that each row does the work of the C row:
 
-- keygen: Rust, C, Zig and the N-API addon return the encoded keys; Go, Python, Java, Kotlin,
-  Swift, Ruby and .NET also decode the signing key (about 120 KiB of storage) and the verifying
-  key, as their key generation returns decoded keys. The WebAssembly package decodes too.
-- sign: the WebAssembly package keeps only the encoded signing key, so each signature decodes it
-  and wipes its memory afterwards.
-- batch-verify: each binding copies or pins the items of the batch at every call.
+| Operation | Path timed |
+| --- | --- |
+| `keygen` | the encoded keys, as `falcon_keygen` returns them: Rust, C, Zig and the N-API addon; `keygen_encoded` (Python, Ruby), `GenerateKeyEncoded` (Go), `KeyPair.generateEncoded` (Java), `encodedKeyPair` (Kotlin), `SigningKey.generateEncoded` (Swift), `SigningKey.GenerateEncoded` (.NET), `keygenEncoded` (WebAssembly) |
+| `sign`, `verify` | keys decoded once: the `SigningKey` and `VerifyingKey` of every native binding; the `Signer` and `Verifier` of the WebAssembly package |
+| `batch-verify` | the array of items built once, then one call per sample: C, Zig, Rust (`BatchItem` is the C item), and `Batch` (Python, Ruby, Java, Kotlin, Swift, .NET); Go's `VerifyBatch` and the N-API addon build it at every call |
+
+The one-shot paths do more than the C call, and are not what the rows time: key generation that
+returns decoded keys (`keygen` in Python and Ruby, `GenerateKey`, `KeyPair.generate`, the others)
+also decodes the signing key (about 120 KiB of storage) and the verifying key; the WebAssembly
+`SigningKey` keeps only the encoded key, so each signature decodes it and wipes it, and its
+`VerifyingKey` decodes the key at each verification; `verify_batch` and the other one-call batch
+functions copy or pin the items at every call. The first results,
+`bench/results/apple-m4-pro-macos-arm64/e4ce406fc93e.jsonl`, timed those paths for key generation,
+WebAssembly signing and verification, and batch verification (before and after:
+[BINDINGS.md](BINDINGS.md#overhead)).
 
 ## Contract
 

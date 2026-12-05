@@ -22,89 +22,85 @@
 </style>
 <rect class="surface" width="920" height="388" rx="6"/>
 <text class="title" x="20" y="28">Batch verification, per signature, native</text>
-<text class="subtitle" x="20" y="48">Apple M4 Pro, macOS 15.3: median µs per operation, 12 threads, lower is better (commit e4ce406fc93e)</text>
+<text class="subtitle" x="20" y="48">Apple M4 Pro, macOS 15.3: median µs per operation, 12 threads, lower is better (commit f7ecf5ffd614)</text>
 <text class="panel" x="170.0" y="76">FN-DSA-512</text>
 <line class="axis" x1="170.0" y1="84" x2="170.0" y2="344"/>
 <text class="tick" x="170.0" y="360" text-anchor="middle">0</text>
-<line class="grid" x1="225.0" y1="84" x2="225.0" y2="344"/>
-<text class="tick" x="225.0" y="360" text-anchor="middle">1.00</text>
-<line class="grid" x1="280.0" y1="84" x2="280.0" y2="344"/>
-<text class="tick" x="280.0" y="360" text-anchor="middle">2.00</text>
-<line class="grid" x1="335.0" y1="84" x2="335.0" y2="344"/>
-<text class="tick" x="335.0" y="360" text-anchor="middle">3.00</text>
+<line class="grid" x1="243.3" y1="84" x2="243.3" y2="344"/>
+<text class="tick" x="243.3" y="360" text-anchor="middle">2.00</text>
+<line class="grid" x1="316.7" y1="84" x2="316.7" y2="344"/>
+<text class="tick" x="316.7" y="360" text-anchor="middle">4.00</text>
 <line class="grid" x1="390.0" y1="84" x2="390.0" y2="344"/>
-<text class="tick" x="390.0" y="360" text-anchor="middle">4.00</text>
+<text class="tick" x="390.0" y="360" text-anchor="middle">6.00</text>
 <text class="tick" x="280.0" y="378" text-anchor="middle">µs per operation</text>
-<path class="bar" d="M170.0,89.0 h46.7 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-46.7 z"><title>Zig: 0.92 µs per operation</title></path>
+<path class="bar" d="M170.0,89.0 h76.5 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-76.5 z"><title>Zig: 2.19 µs per operation</title></path>
 <text class="name" x="162.0" y="101.0" text-anchor="end">Zig</text>
-<text class="value" x="226.7" y="101.0">0.92</text>
-<path class="bar reference" d="M170.0,115.0 h56.9 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-56.9 z"><title>C ABI: 1.11 µs per operation</title></path>
+<text class="value" x="256.5" y="101.0">2.19</text>
+<path class="bar reference" d="M170.0,115.0 h84.0 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-84.0 z"><title>C ABI: 2.40 µs per operation</title></path>
 <text class="name" x="162.0" y="127.0" text-anchor="end">C ABI</text>
-<text class="value" x="236.9" y="127.0">1.11</text>
-<path class="bar" d="M170.0,141.0 h58.8 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-58.8 z"><title>Rust: 1.14 µs per operation</title></path>
+<text class="value" x="264.0" y="127.0">2.40</text>
+<path class="bar" d="M170.0,141.0 h76.5 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-76.5 z"><title>Rust: 2.19 µs per operation</title></path>
 <text class="name" x="162.0" y="153.0" text-anchor="end">Rust</text>
-<text class="value" x="238.8" y="153.0">1.14</text>
-<path class="bar" d="M170.0,167.0 h66.9 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-66.9 z"><title>Go (cgo): 1.29 µs per operation</title></path>
+<text class="value" x="256.5" y="153.0">2.19</text>
+<path class="bar" d="M170.0,167.0 h89.1 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-89.1 z"><title>Go (cgo): 2.54 µs per operation</title></path>
 <text class="name" x="162.0" y="179.0" text-anchor="end">Go (cgo)</text>
-<text class="value" x="246.9" y="179.0">1.29</text>
-<path class="bar" d="M170.0,193.0 h69.3 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-69.3 z"><title>.NET: 1.33 µs per operation</title></path>
+<text class="value" x="269.1" y="179.0">2.54</text>
+<path class="bar" d="M170.0,193.0 h76.1 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-76.1 z"><title>.NET: 2.19 µs per operation</title></path>
 <text class="name" x="162.0" y="205.0" text-anchor="end">.NET</text>
-<text class="value" x="249.3" y="205.0">1.33</text>
-<path class="bar" d="M170.0,219.0 h71.0 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-71.0 z"><title>Java (JNI): 1.36 µs per operation</title></path>
+<text class="value" x="256.1" y="205.0">2.19</text>
+<path class="bar" d="M170.0,219.0 h82.4 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-82.4 z"><title>Java (JNI): 2.36 µs per operation</title></path>
 <text class="name" x="162.0" y="231.0" text-anchor="end">Java (JNI)</text>
-<text class="value" x="251.0" y="231.0">1.36</text>
-<path class="bar" d="M170.0,245.0 h76.4 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-76.4 z"><title>Kotlin (JNI): 1.46 µs per operation</title></path>
+<text class="value" x="262.4" y="231.0">2.36</text>
+<path class="bar" d="M170.0,245.0 h96.3 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-96.3 z"><title>Kotlin (JNI): 2.74 µs per operation</title></path>
 <text class="name" x="162.0" y="257.0" text-anchor="end">Kotlin (JNI)</text>
-<text class="value" x="256.4" y="257.0">1.46</text>
-<path class="bar" d="M170.0,271.0 h60.1 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-60.1 z"><title>Node (N-API): 1.17 µs per operation</title></path>
+<text class="value" x="276.3" y="257.0">2.74</text>
+<path class="bar" d="M170.0,271.0 h88.5 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-88.5 z"><title>Node (N-API): 2.52 µs per operation</title></path>
 <text class="name" x="162.0" y="283.0" text-anchor="end">Node (N-API)</text>
-<text class="value" x="240.1" y="283.0">1.17</text>
-<path class="bar" d="M170.0,297.0 h120.7 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-120.7 z"><title>Python (ctypes): 2.27 µs per operation</title></path>
+<text class="value" x="268.5" y="283.0">2.52</text>
+<path class="bar" d="M170.0,297.0 h80.4 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-80.4 z"><title>Python (ctypes): 2.30 µs per operation</title></path>
 <text class="name" x="162.0" y="309.0" text-anchor="end">Python (ctypes)</text>
-<text class="value" x="300.7" y="309.0">2.27</text>
-<path class="bar" d="M170.0,323.0 h138.5 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-138.5 z"><title>Ruby (fiddle): 2.59 µs per operation</title></path>
+<text class="value" x="260.4" y="309.0">2.30</text>
+<path class="bar" d="M170.0,323.0 h78.6 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-78.6 z"><title>Ruby (fiddle): 2.25 µs per operation</title></path>
 <text class="name" x="162.0" y="335.0" text-anchor="end">Ruby (fiddle)</text>
-<text class="value" x="318.5" y="335.0">2.59</text>
+<text class="value" x="258.6" y="335.0">2.25</text>
 <text class="panel" x="630.0" y="76">FN-DSA-1024</text>
 <line class="axis" x1="630.0" y1="84" x2="630.0" y2="344"/>
 <text class="tick" x="630.0" y="360" text-anchor="middle">0</text>
-<line class="grid" x1="685.0" y1="84" x2="685.0" y2="344"/>
-<text class="tick" x="685.0" y="360" text-anchor="middle">1.00</text>
-<line class="grid" x1="740.0" y1="84" x2="740.0" y2="344"/>
-<text class="tick" x="740.0" y="360" text-anchor="middle">2.00</text>
-<line class="grid" x1="795.0" y1="84" x2="795.0" y2="344"/>
-<text class="tick" x="795.0" y="360" text-anchor="middle">3.00</text>
+<line class="grid" x1="703.3" y1="84" x2="703.3" y2="344"/>
+<text class="tick" x="703.3" y="360" text-anchor="middle">2.00</text>
+<line class="grid" x1="776.7" y1="84" x2="776.7" y2="344"/>
+<text class="tick" x="776.7" y="360" text-anchor="middle">4.00</text>
 <line class="grid" x1="850.0" y1="84" x2="850.0" y2="344"/>
-<text class="tick" x="850.0" y="360" text-anchor="middle">4.00</text>
+<text class="tick" x="850.0" y="360" text-anchor="middle">6.00</text>
 <text class="tick" x="740.0" y="378" text-anchor="middle">µs per operation</text>
-<path class="bar" d="M630.0,89.0 h108.2 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-108.2 z"><title>Zig: 2.04 µs per operation</title></path>
+<path class="bar" d="M630.0,89.0 h158.6 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-158.6 z"><title>Zig: 4.44 µs per operation</title></path>
 <text class="name" x="622.0" y="101.0" text-anchor="end">Zig</text>
-<text class="value" x="748.2" y="101.0">2.04</text>
-<path class="bar reference" d="M630.0,115.0 h121.1 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-121.1 z"><title>C ABI: 2.28 µs per operation</title></path>
+<text class="value" x="798.6" y="101.0">4.44</text>
+<path class="bar reference" d="M630.0,115.0 h164.3 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-164.3 z"><title>C ABI: 4.59 µs per operation</title></path>
 <text class="name" x="622.0" y="127.0" text-anchor="end">C ABI</text>
-<text class="value" x="761.1" y="127.0">2.28</text>
-<path class="bar" d="M630.0,141.0 h105.6 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-105.6 z"><title>Rust: 1.99 µs per operation</title></path>
+<text class="value" x="804.3" y="127.0">4.59</text>
+<path class="bar" d="M630.0,141.0 h160.1 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-160.1 z"><title>Rust: 4.48 µs per operation</title></path>
 <text class="name" x="622.0" y="153.0" text-anchor="end">Rust</text>
-<text class="value" x="745.6" y="153.0">1.99</text>
-<path class="bar" d="M630.0,167.0 h116.5 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-116.5 z"><title>Go (cgo): 2.19 µs per operation</title></path>
+<text class="value" x="800.1" y="153.0">4.48</text>
+<path class="bar" d="M630.0,167.0 h180.3 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-180.3 z"><title>Go (cgo): 5.03 µs per operation</title></path>
 <text class="name" x="622.0" y="179.0" text-anchor="end">Go (cgo)</text>
-<text class="value" x="756.5" y="179.0">2.19</text>
-<path class="bar" d="M630.0,193.0 h129.7 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-129.7 z"><title>.NET: 2.43 µs per operation</title></path>
+<text class="value" x="820.3" y="179.0">5.03</text>
+<path class="bar" d="M630.0,193.0 h139.0 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-139.0 z"><title>.NET: 3.90 µs per operation</title></path>
 <text class="name" x="622.0" y="205.0" text-anchor="end">.NET</text>
-<text class="value" x="769.7" y="205.0">2.43</text>
-<path class="bar" d="M630.0,219.0 h126.3 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-126.3 z"><title>Java (JNI): 2.37 µs per operation</title></path>
+<text class="value" x="779.0" y="205.0">3.90</text>
+<path class="bar" d="M630.0,219.0 h166.0 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-166.0 z"><title>Java (JNI): 4.64 µs per operation</title></path>
 <text class="name" x="622.0" y="231.0" text-anchor="end">Java (JNI)</text>
-<text class="value" x="766.3" y="231.0">2.37</text>
-<path class="bar" d="M630.0,245.0 h136.1 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-136.1 z"><title>Kotlin (JNI): 2.55 µs per operation</title></path>
+<text class="value" x="806.0" y="231.0">4.64</text>
+<path class="bar" d="M630.0,245.0 h187.7 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-187.7 z"><title>Kotlin (JNI): 5.23 µs per operation</title></path>
 <text class="name" x="622.0" y="257.0" text-anchor="end">Kotlin (JNI)</text>
-<text class="value" x="776.1" y="257.0">2.55</text>
-<path class="bar" d="M630.0,271.0 h108.7 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-108.7 z"><title>Node (N-API): 2.05 µs per operation</title></path>
+<text class="value" x="827.7" y="257.0">5.23</text>
+<path class="bar" d="M630.0,271.0 h167.0 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-167.0 z"><title>Node (N-API): 4.66 µs per operation</title></path>
 <text class="name" x="622.0" y="283.0" text-anchor="end">Node (N-API)</text>
-<text class="value" x="748.7" y="283.0">2.05</text>
-<path class="bar" d="M630.0,297.0 h167.6 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-167.6 z"><title>Python (ctypes): 3.12 µs per operation</title></path>
+<text class="value" x="807.0" y="283.0">4.66</text>
+<path class="bar" d="M630.0,297.0 h165.5 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-165.5 z"><title>Python (ctypes): 4.62 µs per operation</title></path>
 <text class="name" x="622.0" y="309.0" text-anchor="end">Python (ctypes)</text>
-<text class="value" x="807.6" y="309.0">3.12</text>
-<path class="bar" d="M630.0,323.0 h197.1 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-197.1 z"><title>Ruby (fiddle): 3.66 µs per operation</title></path>
+<text class="value" x="805.5" y="309.0">4.62</text>
+<path class="bar" d="M630.0,323.0 h147.5 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-147.5 z"><title>Ruby (fiddle): 4.13 µs per operation</title></path>
 <text class="name" x="622.0" y="335.0" text-anchor="end">Ruby (fiddle)</text>
-<text class="value" x="837.1" y="335.0">3.66</text>
+<text class="value" x="787.5" y="335.0">4.13</text>
 </svg>

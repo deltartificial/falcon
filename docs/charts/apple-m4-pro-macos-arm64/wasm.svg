@@ -22,33 +22,37 @@
 </style>
 <rect class="surface" width="920" height="284" rx="6"/>
 <text class="title" x="20" y="28">WebAssembly (Node) over native</text>
-<text class="subtitle" x="20" y="48">Apple M4 Pro, macOS 15.3: WebAssembly time over C ABI time, 1 = as fast as native (commit e4ce406fc93e)</text>
+<text class="subtitle" x="20" y="48">Apple M4 Pro, macOS 15.3: WebAssembly time over C ABI time, 1 = as fast as native (commit f7ecf5ffd614)</text>
 <text class="panel" x="170.0" y="76">median, WebAssembly / C ABI</text>
 <line class="axis" x1="170.0" y1="84" x2="170.0" y2="240"/>
 <text class="tick" x="170.0" y="256" text-anchor="middle">0</text>
-<line class="grid" x1="396.7" y1="84" x2="396.7" y2="240"/>
-<text class="tick" x="396.7" y="256" text-anchor="middle">1.00</text>
-<line class="grid" x1="623.3" y1="84" x2="623.3" y2="240"/>
-<text class="tick" x="623.3" y="256" text-anchor="middle">2.00</text>
+<line class="grid" x1="306.0" y1="84" x2="306.0" y2="240"/>
+<text class="tick" x="306.0" y="256" text-anchor="middle">0.50</text>
+<line class="grid" x1="442.0" y1="84" x2="442.0" y2="240"/>
+<text class="tick" x="442.0" y="256" text-anchor="middle">1.00</text>
+<line class="grid" x1="578.0" y1="84" x2="578.0" y2="240"/>
+<text class="tick" x="578.0" y="256" text-anchor="middle">1.50</text>
+<line class="grid" x1="714.0" y1="84" x2="714.0" y2="240"/>
+<text class="tick" x="714.0" y="256" text-anchor="middle">2.00</text>
 <line class="grid" x1="850.0" y1="84" x2="850.0" y2="240"/>
-<text class="tick" x="850.0" y="256" text-anchor="middle">3.00</text>
+<text class="tick" x="850.0" y="256" text-anchor="middle">2.50</text>
 <text class="tick" x="510.0" y="274" text-anchor="middle">times the C ABI</text>
-<path class="bar" d="M170.0,89.0 h401.0 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-401.0 z"><title>keygen 512: 1.79 times the C ABI</title></path>
+<path class="bar" d="M170.0,89.0 h441.6 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-441.6 z"><title>keygen 512: 1.64 times the C ABI</title></path>
 <text class="name" x="162.0" y="101.0" text-anchor="end">keygen 512</text>
-<text class="value" x="581.0" y="101.0">1.79</text>
-<path class="bar" d="M170.0,115.0 h356.6 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-356.6 z"><title>keygen 1024: 1.59 times the C ABI</title></path>
+<text class="value" x="621.6" y="101.0">1.64</text>
+<path class="bar" d="M170.0,115.0 h391.2 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-391.2 z"><title>keygen 1024: 1.45 times the C ABI</title></path>
 <text class="name" x="162.0" y="127.0" text-anchor="end">keygen 1024</text>
-<text class="value" x="536.6" y="127.0">1.59</text>
-<path class="bar" d="M170.0,141.0 h626.8 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-626.8 z"><title>sign 512: 2.78 times the C ABI</title></path>
+<text class="value" x="571.2" y="127.0">1.45</text>
+<path class="bar" d="M170.0,141.0 h622.9 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-622.9 z"><title>sign 512: 2.30 times the C ABI</title></path>
 <text class="name" x="162.0" y="153.0" text-anchor="end">sign 512</text>
-<text class="value" x="806.8" y="153.0">2.78</text>
-<path class="bar" d="M170.0,167.0 h558.3 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-558.3 z"><title>sign 1024: 2.48 times the C ABI</title></path>
+<text class="value" x="802.9" y="153.0">2.30</text>
+<path class="bar" d="M170.0,167.0 h603.7 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-603.7 z"><title>sign 1024: 2.23 times the C ABI</title></path>
 <text class="name" x="162.0" y="179.0" text-anchor="end">sign 1024</text>
-<text class="value" x="738.3" y="179.0">2.48</text>
-<path class="bar" d="M170.0,193.0 h328.2 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-328.2 z"><title>verify 512: 1.47 times the C ABI</title></path>
+<text class="value" x="783.7" y="179.0">2.23</text>
+<path class="bar" d="M170.0,193.0 h575.9 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-575.9 z"><title>verify 512: 2.13 times the C ABI</title></path>
 <text class="name" x="162.0" y="205.0" text-anchor="end">verify 512</text>
-<text class="value" x="508.2" y="205.0">1.47</text>
-<path class="bar" d="M170.0,219.0 h324.7 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-324.7 z"><title>verify 1024: 1.45 times the C ABI</title></path>
+<text class="value" x="755.9" y="205.0">2.13</text>
+<path class="bar" d="M170.0,219.0 h312.5 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-312.5 z"><title>verify 1024: 1.16 times the C ABI</title></path>
 <text class="name" x="162.0" y="231.0" text-anchor="end">verify 1024</text>
-<text class="value" x="504.7" y="231.0">1.45</text>
+<text class="value" x="492.5" y="231.0">1.16</text>
 </svg>
