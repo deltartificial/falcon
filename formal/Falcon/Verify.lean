@@ -56,7 +56,11 @@ def computeS1 (h : Poly) (c : List Nat) (s2 : List Int) : List Int :=
   let product := Poly.mul (Poly.ofInts s2) h
   ((Poly.ofInts (c.map Int.ofNat)).sub product).toList.map centre
 
-def verifyMu (key : VerifyingKey) (signature mu : Bytes) : Bool :=
+/-- An acceptance rule on `(logn, s1, s2)`. -/
+abbrev Rule := Nat → List Int → List Int → Bool
+
+/-- Verification against `mu` under an acceptance rule (`Departures` compares rules). -/
+def verifyMuWith (rule : Rule) (key : VerifyingKey) (signature mu : Bytes) : Bool :=
   let n := degree key.logn
   if signature.length ≠ signatureSize key.logn then false
   else if signature.head? ≠ some (signatureHeader key.logn) then false
@@ -65,7 +69,10 @@ def verifyMu (key : VerifyingKey) (signature mu : Bytes) : Bool :=
     | none => false
     | some s2 =>
       let c := hashToPoint n ((signature.drop 1).take nonceSize) mu
-      acceptable key.logn (computeS1 key.h c s2) s2
+      rule key.logn (computeS1 key.h c s2) s2
+
+def verifyMu (key : VerifyingKey) (signature mu : Bytes) : Bool :=
+  verifyMuWith acceptable key signature mu
 
 inductive VerifyError where
   | contextTooLong
@@ -75,12 +82,16 @@ inductive VerifyError where
 /-- Identifier `0xFE`: the message is `mu` itself. -/
 def HashIdentifier.externalMu : HashIdentifier := ⟨[0xFE]⟩
 
-def verify (key : VerifyingKey) (signature context : Bytes) (id : HashIdentifier)
-    (message : Bytes) : Except VerifyError Bool :=
+def verifyWith (rule : Rule) (key : VerifyingKey) (signature context : Bytes)
+    (id : HashIdentifier) (message : Bytes) : Except VerifyError Bool :=
   if context.length > contextSizeMax then .error .contextTooLong
   else if id == HashIdentifier.externalMu then
     if message.length ≠ muSize then .error .invalidExternalMu
-    else .ok (verifyMu key signature message)
-  else .ok (verifyMu key signature (computeMu key.hashedKey context id message))
+    else .ok (verifyMuWith rule key signature message)
+  else .ok (verifyMuWith rule key signature (computeMu key.hashedKey context id message))
+
+def verify (key : VerifyingKey) (signature context : Bytes) (id : HashIdentifier)
+    (message : Bytes) : Except VerifyError Bool :=
+  verifyWith acceptable key signature context id message
 
 end Falcon

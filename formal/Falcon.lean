@@ -7,3 +7,6 @@ import Falcon.Hash
 import Falcon.Verify
 import Falcon.Keys
 import Falcon.Proofs
+import Falcon.Departures
+import Falcon.Lattice
+import Falcon.Hex

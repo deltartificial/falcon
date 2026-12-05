@@ -8,6 +8,13 @@ const vector_files = [_][]const u8{
     "signing_keys.bin",
     "kat_signatures.bin",
     "extra_signatures.bin",
+} ++ formal_vector_files;
+
+/// The conformance vectors of the Lean model (formal/, `lake exe gen`), one file per degree.
+const formal_vector_files = [_][]const u8{
+    "formal/logn2.txt", "formal/logn3.txt", "formal/logn4.txt",
+    "formal/logn5.txt", "formal/logn6.txt", "formal/logn7.txt",
+    "formal/logn8.txt", "formal/logn9.txt", "formal/logn10.txt",
 };
 
 pub fn build(b: *std.Build) void {
@@ -123,6 +130,7 @@ fn addFfi(
         b.getInstallStep().dependOn(&install.step);
         step.dependOn(&addFfiTest(b, library, target, optimize).step);
         step.dependOn(&addFfiBatchTest(b, library, target, optimize).step);
+        step.dependOn(&addFfiFormalTest(b, library, target, optimize).step);
     }
     for ([_][]const u8{ "header_check.c", "header_check.cpp" }) |name| {
         step.dependOn(&addHeaderCheck(b, name, target, optimize).step);
@@ -198,6 +206,25 @@ fn addFfiBatchTest(
     const name = b.fmt("test-ffi-batch-{s}", .{@tagName(library.linkage.?)});
     const executable = b.addExecutable(.{ .name = name, .root_module = test_module });
     const run = b.addRunArtifact(executable);
+    run.expectExitCode(0);
+    return run;
+}
+
+/// tests/ffi/test_formal.c: the conformance vectors of vectors/formal through the C ABI.
+fn addFfiFormalTest(
+    b: *std.Build,
+    library: *std.Build.Step.Compile,
+    target: std.Build.ResolvedTarget,
+    optimize: std.builtin.OptimizeMode,
+) *std.Build.Step.Run {
+    const test_module = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true });
+    test_module.addCSourceFile(.{ .file = b.path("tests/ffi/test_formal.c"), .flags = &c_flags });
+    test_module.addIncludePath(b.path("include"));
+    test_module.linkLibrary(library);
+    const name = b.fmt("test-ffi-formal-{s}", .{@tagName(library.linkage.?)});
+    const executable = b.addExecutable(.{ .name = name, .root_module = test_module });
+    const run = b.addRunArtifact(executable);
+    for (formal_vector_files) |file| run.addFileArg(b.path(b.fmt("vectors/{s}", .{file})));
     run.expectExitCode(0);
     return run;
 }

@@ -1,5 +1,5 @@
 name = "falcon-formal"
-defaultTargets = ["Falcon", "check"]
+defaultTargets = ["Falcon", "check", "gen"]
 
 [[lean_lib]]
 name = "Falcon"
@@ -8,3 +8,6 @@ name = "Falcon"
 name = "check"
 root = "Check"
 
+[[lean_exe]]
+name = "gen"
+root = "Gen"

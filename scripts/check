@@ -21,7 +21,7 @@ step() {
 check_vectors() {
     local generated
     generated=$(mktemp -d)
-    tools/ref/generate "$generated" && diff -r --exclude README.md vectors "$generated"
+    tools/ref/generate "$generated" && diff -r --exclude README.md --exclude formal vectors "$generated"
     local result=$?
     rm -rf "$generated"
     return "$result"
@@ -115,14 +115,21 @@ else
 fi
 binding "ruby bindings" ruby check_ruby
 binding ".NET bindings" dotnet check_dotnet
-# The Lean 4 model of verification (formal/), run on the vectors. FALCON_FORMAL=0 skips it.
+# The Lean 4 model of verification (formal/), run on the vectors, and its conformance vectors
+# (vectors/formal) regenerated and compared. FALCON_FORMAL=0 skips it.
 check_formal() {
-    (cd formal && lake build && lake exe check)
+    local generated
+    generated=$(mktemp -d)
+    (cd formal && lake build && lake exe check && lake exe gen ../vectors "$generated") &&
+        diff -r vectors/formal "$generated"
+    local result=$?
+    rm -rf "$generated"
+    return "$result"
 }
 if [ "${FALCON_FORMAL:-1}" = 0 ]; then
-    printf 'skip  %-44s FALCON_FORMAL=0\n' "formal: Lean model on the vectors"
+    printf 'skip  %-44s FALCON_FORMAL=0\n' "formal: Lean model, vectors/formal"
 else
-    binding "formal: Lean model on the vectors" lake check_formal
+    binding "formal: Lean model, vectors/formal" lake check_formal
 fi
 # The Solidity verifiers (solidity/): generated sources, forge fmt and tests, the Zig verifier as
 # oracle. FALCON_SOLIDITY=0 skips it.
