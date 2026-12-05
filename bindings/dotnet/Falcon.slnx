@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="Falcon/Falcon.csproj" />
+  <Project Path="Falcon.Tests/Falcon.Tests.csproj" />
+  <Project Path="Falcon.Bench/Falcon.Bench.csproj" />
+</Solution>

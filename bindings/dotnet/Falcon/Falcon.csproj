@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>FnDsa</PackageId>
+    <!-- Not Falcon.dll: on a case-insensitive file system it would shadow the native falcon.dll. -->
+    <AssemblyName>FnDsa</AssemblyName>
+    <Version>0.0.1</Version>
+    <Description>FN-DSA (Falcon) signatures over the C ABI of the Zig library</Description>
+    <IsAotCompatible>true</IsAotCompatible>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+  </PropertyGroup>
+  <!-- The native library of zig build (FalconNativeDir), copied next to the assemblies that
+       reference this project and packed as runtimes/$(FalconRid)/native/. -->
+  <PropertyGroup>
+    <FalconRoot>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..', '..', '..'))</FalconRoot>
+    <FalconRid Condition="'$(FalconRid)' == ''">$(NETCoreSdkRuntimeIdentifier)</FalconRid>
+    <FalconNativeName Condition="$([MSBuild]::IsOSPlatform('Windows'))">falcon.dll</FalconNativeName>
+    <FalconNativeName Condition="$([MSBuild]::IsOSPlatform('OSX'))">libfalcon.dylib</FalconNativeName>
+    <FalconNativeName Condition="'$(FalconNativeName)' == ''">libfalcon.so</FalconNativeName>
+    <FalconNativeDir Condition="'$(FalconNativeDir)' == '' and $([MSBuild]::IsOSPlatform('Windows'))">$(FalconRoot)zig-out/bin/</FalconNativeDir>
+    <FalconNativeDir Condition="'$(FalconNativeDir)' == ''">$(FalconRoot)zig-out/lib/</FalconNativeDir>
+    <FalconNativeDir>$([MSBuild]::EnsureTrailingSlash('$(FalconNativeDir)'))</FalconNativeDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="$(FalconNativeDir)$(FalconNativeName)" Link="$(FalconNativeName)" Visible="false"
+          CopyToOutputDirectory="PreserveNewest" Pack="true" PackagePath="runtimes/$(FalconRid)/native/" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="../README.md" Pack="true" PackagePath="/" Visible="false" />
+  </ItemGroup>
+  <Target Name="FalconNativeLibrary" BeforeTargets="Build;Pack">
+    <Error Condition="!Exists('$(FalconNativeDir)$(FalconNativeName)')"
+           Text="$(FalconNativeDir)$(FalconNativeName) not found: run zig build -Doptimize=ReleaseFast at the repository root, or set FalconNativeDir." />
+  </Target>
+</Project>

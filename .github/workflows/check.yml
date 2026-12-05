@@ -13,6 +13,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
   ZIG_VERSION: 0.15.2
   ELAN_VERSION: 4.5.0
   ELAN_SHA256: 797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4
@@ -20,8 +22,9 @@ env:
 jobs:
   # scripts/check, the same gate as a local run: tests in Debug, ReleaseSafe and ReleaseFast,
   # cross-builds, zig build test-ffi (C and batch tests against the static and the shared
-  # library, threads included), exports, zig fmt, versions, the DST sweep, the Rust, Go, Python
-  # and Node (wasm) bindings (each required under CI), the vectors regenerated from fn-dsa and,
+  # library, threads included), exports, zig fmt, versions, the DST sweep, the Rust, Go, Python,
+  # Node (wasm), Java and Kotlin, Swift, Ruby and .NET bindings (each required under CI; Swift
+  # comes with the runner images), the vectors regenerated from fn-dsa and,
   # on Linux, the Lean model of verification in formal/ run on the vectors and the Solidity
   # verifiers in solidity/ (forge tests against the Zig verifier, gas snapshots, generated code).
   # Rosetta (x86_64-macos) runs only where installed; on ubuntu-latest native is x86_64-linux.
@@ -64,6 +67,19 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          gradle-version: "9.8.2"
+      - uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7 # v1.348.0
+        with:
+          ruby-version: "3.4"
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: "10.0.x"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -113,12 +129,18 @@ jobs:
           go version
           python3 --version
           node --version
+          java -version
+          gradle --version
+          swift --version
+          ruby --version
+          dotnet --version
           uname -sm
           scripts/check
 
-  # The Zig steps of scripts/check that apply on Windows. Not here: the DST harness (POSIX
-  # only), the Rust bindings (no Windows target in falcon-sys/build.rs) and the vectors check
-  # (covered by the jobs above).
+  # The Zig steps of scripts/check that apply on Windows, and the Java and Kotlin, Ruby and .NET
+  # bindings. Not here: the DST harness (POSIX only), the Rust bindings (no Windows target in
+  # falcon-sys/build.rs), the Go, Python, Node and Swift bindings, and the vectors check (covered
+  # by the jobs above).
   windows:
     name: zig (windows-latest)
     runs-on: windows-latest
@@ -155,6 +177,27 @@ jobs:
         run: zig build test-ffi -Doptimize=Debug
       - name: zig build test-ffi (ReleaseFast)
         run: zig build test-ffi -Doptimize=ReleaseFast
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          gradle-version: "9.8.2"
+      - uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7 # v1.348.0
+        with:
+          ruby-version: "3.4"
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: "10.0.x"
+      - name: zig build (ReleaseFast, for the bindings)
+        run: zig build -Doptimize=ReleaseFast
+      - name: java and kotlin bindings
+        run: cd bindings/java && gradle --console=plain test
+      - name: ruby bindings
+        run: cd bindings/ruby && ruby -w -Ilib -Itest -e 'Dir["./test/test_*.rb"].each { |file| require file }'
+      - name: .NET bindings
+        run: cd bindings/dotnet && dotnet test --project Falcon.Tests
 
   # Single required check for branch protection.
   check-success:

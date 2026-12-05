@@ -92,6 +92,29 @@ check_node() {
 binding "go bindings" go check_go
 binding "python bindings" python3 check_python
 binding "node bindings (wasm)" node check_node
+check_java() {
+    (cd bindings/java && ZIG="$ZIG" gradle --console=plain --quiet test)
+}
+check_swift() {
+    ZIG="$ZIG" bindings/swift/build-native && (cd bindings/swift && swift test)
+}
+check_ruby() {
+    "$ZIG" build -Doptimize=ReleaseFast &&
+        (cd bindings/ruby && ruby -w -Ilib -Itest -e 'Dir["./test/test_*.rb"].each { |file| require file }')
+}
+check_dotnet() {
+    "$ZIG" build -Doptimize=ReleaseFast &&
+        (cd bindings/dotnet && dotnet format Falcon.slnx --verify-no-changes && dotnet test --project Falcon.Tests)
+}
+binding "java and kotlin bindings" gradle check_java
+# FALCON_SWIFT=0 skips the Swift bindings (a toolchain whose SwiftPM cannot build a manifest).
+if [ "${FALCON_SWIFT:-1}" = 0 ]; then
+    printf 'skip  %-44s FALCON_SWIFT=0\n' "swift bindings"
+else
+    binding "swift bindings" swift check_swift
+fi
+binding "ruby bindings" ruby check_ruby
+binding ".NET bindings" dotnet check_dotnet
 # The Lean 4 model of verification (formal/), run on the vectors. FALCON_FORMAL=0 skips it.
 check_formal() {
     (cd formal && lake build && lake exe check)
