@@ -7,7 +7,7 @@ public class VectorTests
     private const int VectorsPerDegree = 10;
     private const int BulkSignatures = 64;
     private static readonly byte[] Domain = "domain"u8.ToArray();
-    private static readonly string Vectors = FindVectors();
+    internal static readonly string Vectors = FindVectors();
 
     public static TheoryData<Degree> Degrees => [Degree.Falcon512, Degree.Falcon1024];
 

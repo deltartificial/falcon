@@ -1,7 +1,8 @@
 # Test vectors
 
 Every file here is written by `tools/ref`, a small Rust program built on the `fn-dsa` 0.4.0
-reference crate, and is embedded by `zig build test`. Do not edit them by hand: regenerate.
+reference crate, and is embedded by `zig build test`, except `formal/`, written by the Lean model
+(see below). Do not edit them by hand: regenerate.
 
 ```sh
 tools/ref/generate            # rewrite vectors/ (needs cargo; builds offline once the crates are cached)
@@ -31,6 +32,42 @@ pre-hashed for an odd one. Logn 2 to 8 use the reference's weak (test-only) degr
 - `bulk.txt`: `logn digest` per line, SHA3-256 of 64 concatenated signatures by key index 0. For
   counter 0 to 63: randomness SHAKE256("bulk" || logn || counter as u32 little-endian), message
   "bulk message " || counter as u32 little-endian, empty context, raw.
+
+## Conformance vectors of the Lean model (`formal/`)
+
+`formal/lognL.txt` for logn 2 to 10 (1284 cases, 433 accepted), written by `formal/` from the
+files above (`cd formal && lake exe gen`; `scripts/check` regenerates and diffs). Each line:
+
+    name verdict plain evm reason hash_id verifying_key signature context message
+
+- `verdict`: `accept` or `reject`, the model's verdict with the library's rule; an error (a key
+  that does not decode, a context over 255 bytes, an external mu not of 64 bytes) is `reject`.
+- `plain`: the verdict of the plain rule (norm bound only, `formal/Falcon/Departures.lean`); it
+  differs only on `s1-plus-841` and `s1-minus-841`.
+- `evm`: the verdict of the EVM verifiers of `solidity/` as the model states their departures
+  (`evmVerifyBytes`): logn 9 and 10 only, a digest only of its hash's length, external mu
+  without a context. It differs from `verdict` on the `hash-*-length-*` cases (reject) and on
+  `external-mu-context-256` (accept), and is `reject` for the other degrees.
+- `reason`: the first check that fails (`key-header`, `key-length`, `key-encoding`,
+  `context-length`, `mu-length`, `signature-length`, `signature-header`, `s2-encoding`,
+  `s2-zero`, `s1-bound`, `norm`), or `accept`.
+- `hash_id`: the C ABI's identifier in two hex digits: `00` raw, `fe` external mu (the message is
+  mu), otherwise the last byte of the NIST hash OID `06 09 60 86 48 01 65 03 04 02 xx`.
+- byte strings in hex, `-` when empty.
+
+The cases: the known answer and extra signatures above; signatures built by the model from the
+known answer signing key 0 of each degree for every hash identifier (right and wrong digest
+lengths), contexts of 0, 1 and 255 bytes, a norm exactly at the bound and one above, `s1` and `s2`
+coefficients at ±840 and ±841; and variations of known answer 0: other contexts, messages and
+identifiers, external mu of every length, `-0`, nonzero padding, `s2 = 0`, every other header byte
+with the same high or low nibble, truncated, extended and empty buffers, `q - 1`, `q` and
+`2^14 - 1` in the key. `formal/README.md` lists them and how the signatures are built.
+
+Consumers: `zig build test` (every degree), `zig build test-ffi` (`tests/ffi/test_formal.c`: logn
+9 and 10 as the model, other degrees all rejected), the Rust (with the `fn-dsa` reference crate as
+well), Go, Python, Node, Java, Swift, Ruby and .NET bindings (logn 9 and 10), all against
+`verdict`, and
+`solidity/test/FormalVectors.t.sol` (logn 9 and 10) against `evm`.
 
 ## Random-seed vectors
 

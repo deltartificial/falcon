@@ -90,6 +90,10 @@ Departures from the Zig library:
 - `verifyMu` takes no context (the Zig verifier still checks its length for an external mu).
 - Only degrees 512 and 1024 (logn 9 and 10); the Zig library also has the reduced degrees 4 to 256.
 
+These are stated in Lean as `evmVerifyBytes` (`../formal/Falcon/Departures.lean`), whose verdicts
+are the `evm` column of `../vectors/formal`; `test/FormalVectors.t.sol` checks every case of logn
+9 and 10 against it.
+
 ## Layout
 
 - `src/FNDSACore.sol`: decoding, mu, hash to point, NTT, norm. The work runs on fixed memory
