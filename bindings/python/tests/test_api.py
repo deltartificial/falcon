@@ -21,6 +21,16 @@ class RoundTripTest(unittest.TestCase):
             mu = bytes(64)
             self.assertTrue(vk.verify(sk.sign(mu, hash_id=HashId.EXTERNAL_MU), mu, hash_id=HashId.EXTERNAL_MU))
 
+    def test_keygen_encoded(self):
+        seed = bytes(range(32))
+        for degree in Degree:
+            signing_key, verifying_key = fndsa.keygen_encoded(seed, degree)
+            sk, vk = fndsa.keygen(seed, degree)
+            self.assertIsInstance(signing_key, bytearray)
+            self.assertEqual((bytes(signing_key), verifying_key), (bytes(sk), bytes(vk)))
+        with self.assertRaises(ValueError):
+            fndsa.keygen_encoded(bytes(31))
+
     def test_deterministic(self):
         seed, randomness = bytes(range(32)), bytes(range(40))
         first, second = fndsa.keygen(seed)[0], fndsa.keygen(seed)[0]
@@ -106,6 +116,15 @@ class BatchTest(unittest.TestCase):
         for workers in (0, 1, 2, 7, 64):
             for count in (0, 1, 9, 100, len(items)):
                 self.assertEqual(fndsa.verify_batch(items[:count], workers), expected[:count], (workers, count))
+        batch = fndsa.Batch(tuple(item) for item in items)
+        self.assertEqual(len(batch), len(items))
+        for workers in (0, 1, 3):
+            self.assertEqual(batch.verify(workers), expected)
+        self.assertEqual(fndsa.Batch([]).verify(), [])
+        with self.assertRaises(TypeError):
+            fndsa.verify_batch([(items[0].key, "signature", b"message")])
+        with self.assertRaises(TypeError):
+            fndsa.verify_batch([(bytes(items[0].key), items[0].signature, b"message")])
 
 
 def one_by_one(item):
