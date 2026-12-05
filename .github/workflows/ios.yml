@@ -1,0 +1,132 @@
+name: ios
+
+# The Swift XCFramework of scripts/package (macOS, iOS, iOS simulator), its iOS libraries checked
+# with otool (platform, minimum iOS), then the Swift bindings' tests (vectors, KATs, the conformance
+# vectors of vectors/formal) run on an iOS simulator against it: arm64 on macos-15, x86_64 on
+# macos-15-intel, so that each simulator slice runs. The device slice is linked, not run.
+on:
+  pull_request:
+    paths:
+      - .github/workflows/ios.yml
+      - build.zig
+      - build.zig.zon
+      - src/**
+      - include/**
+      - vectors/**
+      - scripts/package
+      - bindings/swift/**
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  ZIG_VERSION: 0.15.2
+  IOS_MINIMUM: "14.0"
+
+jobs:
+  simulator:
+    name: swift on the iOS simulator (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: ${{ env.ZIG_VERSION }}
+          cache-key: ios
+      - name: Fresh local Zig cache
+        run: echo "ZIG_LOCAL_CACHE_DIR=$RUNNER_TEMP/zig-local-cache" >>"$GITHUB_ENV"
+      - name: scripts/package build swift
+        run: |
+          uname -sm
+          zig version
+          xcodebuild -version
+          scripts/package build dist swift
+          unzip -q dist/falcon-swift-*.xcframework.zip -d bindings/swift
+      # LC_BUILD_VERSION of every object: platform 2 (iOS) or 7 (iOS simulator), minos 14.0.
+      - name: Platforms and minimum versions (otool)
+        run: |
+          framework=bindings/swift/CFalcon.xcframework
+          status=0
+          check() {
+            local library="$framework/$1/libfalcon.a" architecture="$2" platform="$3"
+            local found
+            found=$(otool -arch "$architecture" -l "$library" | awk '
+              /cmd LC_BUILD_VERSION/ { inside = 1 }
+              inside && $1 == "platform" { platform = $2 }
+              inside && $1 == "minos" { print platform, $2; inside = 0 }' | sort -u)
+            echo "$1 $architecture: $found"
+            if [ "$found" != "$platform $IOS_MINIMUM" ]; then
+              echo "::error::$1 $architecture: expected platform $platform, minos $IOS_MINIMUM"
+              status=1
+            fi
+          }
+          lipo -info "$framework"/*/libfalcon.a
+          check ios-arm64 arm64 2
+          check ios-arm64_x86_64-simulator arm64 7
+          check ios-arm64_x86_64-simulator x86_64 7
+          exit "$status"
+      - name: Link for an iOS device (arm64)
+        working-directory: bindings/swift
+        env:
+          FALCON_XCFRAMEWORK: "1"
+        run: |
+          xcodebuild build -scheme Falcon -destination generic/platform=iOS \
+            -derivedDataPath "$RUNNER_TEMP/device" CODE_SIGNING_ALLOWED=NO -quiet
+      - name: Tests on the iOS simulator
+        working-directory: bindings/swift
+        env:
+          FALCON_XCFRAMEWORK: "1"
+        run: |
+          udid=$(xcrun simctl list devices available --json | python3 -c '
+          import json, sys
+          runtimes = json.load(sys.stdin)["devices"]
+          for runtime in sorted(runtimes, reverse=True):
+              if "iOS" in runtime:
+                  for device in runtimes[runtime]:
+                      if device["name"].startswith("iPhone"):
+                          print(device["udid"]); sys.exit(0)
+          sys.exit("no iPhone simulator")')
+          xcrun simctl list devices available | grep "$udid"
+          xcodebuild test -scheme Falcon-Package -destination "platform=iOS Simulator,id=$udid" \
+            -derivedDataPath "$RUNNER_TEMP/simulator" -resultBundlePath "$RUNNER_TEMP/simulator.xcresult"
+      - name: Test results
+        if: always()
+        run: |
+          results="$RUNNER_TEMP/simulator.xcresult"
+          [ -d "$results" ] || exit 1
+          xcrun xcresulttool get test-results summary --path "$results" --compact >"$RUNNER_TEMP/summary.json"
+          xcrun xcresulttool get test-results tests --path "$results" --compact >"$RUNNER_TEMP/tests.json"
+          python3 - "$RUNNER_TEMP/summary.json" "$RUNNER_TEMP/tests.json" <<'EOF' | tee -a "$GITHUB_STEP_SUMMARY"
+          import json, sys
+          summary = json.load(open(sys.argv[1]))
+          tests = json.load(open(sys.argv[2]))
+          def cases(node):
+              if node.get("nodeType") == "Test Case":
+                  yield node
+              for child in node.get("children", []):
+                  yield from cases(child)
+          names = sorted(f'{case["name"]}: {case.get("result")}' for root in tests.get("testNodes", []) for case in cases(root))
+          for configuration in summary.get("devicesAndConfigurations", []):
+              device = configuration.get("device", {})
+              print(f'### {device.get("deviceName")}, {device.get("platform")} {device.get("osVersion")}, '
+                    f'{device.get("architecture")}\n')
+          print(f'{summary.get("passedTests")} passed, {summary.get("failedTests")} failed, '
+                f'{summary.get("skippedTests")} skipped of {summary.get("totalTestCount")}\n')
+          print("\n".join(f"- {name}" for name in names))
+          if summary.get("failedTests") != 0 or not summary.get("passedTests") or summary.get("result") != "Passed":
+              sys.exit(1)
+          EOF
