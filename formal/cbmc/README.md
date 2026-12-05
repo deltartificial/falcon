@@ -126,8 +126,8 @@ documents, in the order the code checks:
 Verifying keys: every key that is not the right header at the right length, of any content
 (`KEY=0`, in CI). With `CBMC_FULL=1`, also keys of each degree with the right header, zeros, and
 any 7 bytes in one group of four coefficients at any position, so valid keys and keys with a
-coefficient of q or more (`KEY=512`, `KEY=1024`); these take about ten minutes each and are not
-in CI. Keys with every byte free at the standard sizes are not covered (the modq harness covers
+coefficient of q or more (`KEY=512`, `KEY=1024`). Not in CI: both `KEY=512` runs pass, in about
+ten minutes and up to 15 GB each; the `KEY=1024` runs have not been run to the end. Keys with every byte free at the standard sizes are not covered (the modq harness covers
 the decoder on every body at smaller sizes).
 
 Storage, scratch and wipes: the storage and scratch are Zig globals of the types the C ABI casts

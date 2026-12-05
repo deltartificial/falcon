@@ -175,7 +175,7 @@ harness_abi() {
     run "abi sizes, every logn" abi_sizes.c "" "" --unwind 2
     run "abi verify, every other key" abi_verify.c "-DKEY=0" "$stubs" --unwind 10
     run "abi verifying key decode, verify decoded, every other key" abi_decoded.c "-DKEY=0" "$stubs" --unwind 10
-    # Keys of the standard sizes with a free group: about ten minutes each, not in CI.
+    # Keys of the standard sizes with a free group: about ten minutes and 15 GB each, not in CI.
     if [ -n "${CBMC_FULL:-}" ]; then
         for key in 512 1024; do
             run "abi verify, key $key" abi_verify.c "-DKEY=$key" "$stubs" --unwind 1800
