@@ -130,7 +130,75 @@ pub fn compressedEncode(s: []const i16, out: []u8) bool {
     return true;
 }
 
+/// Bits of a coefficient before its unary part: the sign, then the 7 low bits of the magnitude.
+const low_part_bits = 8;
+/// Longest unary part of a coefficient within the bound, terminator included: 840 >> 7 zeros.
+const unary_bits_max = (coefficient_bound >> 7) + 1;
+const coefficient_bits_max = low_part_bits + unary_bits_max;
+
+/// Bits of the stream, least significant first, read from `in` up to 8 bytes at a time. Bits of
+/// `bits` above `count` are the next bits of the stream too (or zero past its end).
+const BitReader = struct {
+    in: []const u8,
+    read: usize,
+    bits: u64,
+    count: u32,
+
+    /// Top up to at least 56 bits from 8 bytes of input, without a branch; needs 8 bytes left.
+    inline fn refillWord(self: *BitReader) void {
+        std.debug.assert(self.read + 8 <= self.in.len);
+        std.debug.assert(self.count < 64);
+        const word = std.mem.readInt(u64, self.in[self.read..][0..8], .little);
+        self.bits |= word << @intCast(self.count);
+        const bytes = (63 - self.count) >> 3;
+        self.read += bytes;
+        self.count += 8 * bytes;
+    }
+
+    /// At least `coefficient_bits_max` bits available, or every byte read.
+    inline fn refill(self: *BitReader) void {
+        if (self.count >= coefficient_bits_max) return;
+        if (self.read + 8 <= self.in.len) return self.refillWord();
+        while (self.count + 8 < 64 and self.read < self.in.len) {
+            self.bits |= @as(u64, self.in[self.read]) << @intCast(self.count);
+            self.read += 1;
+            self.count += 8;
+        }
+    }
+};
+
+/// Decode a compressed s2 into `v`: per coefficient the sign, 7 low bits, then the high bits in
+/// unary (zeros, then a one), least significant bit first. False for a magnitude above the bound,
+/// a negative zero, a stream that ends too soon, or a nonzero bit after the last coefficient.
 pub fn compressedDecode(in: []const u8, v: []i16) bool {
+    var reader: BitReader = .{ .in = in, .read = 0, .bits = 0, .count = 0 };
+    var invalid: u32 = 0;
+    for (v) |*coefficient| {
+        reader.refill();
+        const low = reader.bits & 0xFF;
+        const sign: u32 = @intCast(low & 1);
+        const zeros: u32 = @min(@ctz(reader.bits >> low_part_bits), unary_bits_max);
+        const magnitude: u32 = @as(u32, @intCast(low >> 1)) + (zeros << 7);
+        const used = low_part_bits + zeros + 1;
+        if (used > reader.count) return false;
+        invalid |= @intFromBool(magnitude > coefficient_bound);
+        invalid |= sign & @intFromBool(magnitude == 0);
+        reader.bits >>= @intCast(used);
+        reader.count -= used;
+        const sign_word = 0 -% sign;
+        coefficient.* = @bitCast(@as(u16, @truncate((magnitude ^ sign_word) -% sign_word)));
+    }
+    if (invalid != 0) return false;
+    const remaining_mask = (@as(u64, 1) << @intCast(reader.count)) -% 1;
+    if (reader.bits & remaining_mask != 0) return false;
+    for (in[reader.read..]) |byte| {
+        if (byte != 0) return false;
+    }
+    return true;
+}
+
+/// The byte-at-a-time decoder the fast one is tested against.
+fn compressedDecodeReference(in: []const u8, v: []i16) bool {
     var read: usize = 0;
     var accumulator: u32 = 0;
     var accumulated: u5 = 0;
@@ -190,6 +258,39 @@ test "compressed round trip and bound" {
     try std.testing.expectEqualSlices(i16, &values, &decoded);
     values[3] = coefficient_bound + 1;
     try std.testing.expect(!compressedEncode(&values, &bytes));
+}
+
+test "the compressed decoder agrees with the byte-at-a-time one" {
+    var values: [1024]i16 = undefined;
+    var bytes: [1500]u8 = undefined;
+    var fast: [1024]i16 = undefined;
+    var reference: [1024]i16 = undefined;
+    var prng = std.Random.DefaultPrng.init(206);
+    const random = prng.random();
+    var accepted: usize = 0;
+    for (0..20_000) |round| {
+        const n: usize = @as(usize, 4) << @intCast(round % 9);
+        const length = random.intRangeAtMost(usize, n, @min(bytes.len, 2 * n + 16));
+        const spread = random.intRangeAtMost(i16, 1, coefficient_bound + 3);
+        for (values[0..n]) |*value| value.* = @intCast(std.math.clamp(random.intRangeAtMost(i16, -spread, spread), -coefficient_bound, coefficient_bound));
+        const encoded = compressedEncode(values[0..n], bytes[0..length]);
+        if (!encoded) random.bytes(bytes[0..length]);
+        switch (round % 4) {
+            0 => {},
+            1 => bytes[random.uintLessThan(usize, length)] ^= @as(u8, 1) << random.int(u3),
+            2 => bytes[random.uintLessThan(usize, length)] = random.int(u8),
+            else => if (random.boolean()) {
+                bytes[length - 1] |= 1;
+            },
+        }
+        const expected = compressedDecodeReference(bytes[0..length], reference[0..n]);
+        try std.testing.expectEqual(expected, compressedDecode(bytes[0..length], fast[0..n]));
+        if (expected) {
+            try std.testing.expectEqualSlices(i16, reference[0..n], fast[0..n]);
+            accepted += 1;
+        }
+    }
+    try std.testing.expect(accepted > 1000);
 }
 
 test "trim round trip" {
