@@ -114,11 +114,11 @@ exists yet; until a variable is set, its job is skipped.
 
 Before turning one on:
 
-- The repository has no licence. crates.io and Maven Central reject a package without one, and the
-  other registries warn: add a licence and its field to each manifest first.
+- Every manifest declares `MIT OR Apache-2.0` (LICENSE-MIT, LICENSE-APACHE at the root); a new
+  binding needs the same field.
 - crates.io: the name `falcon` is taken. Rename the safe crate's package (its library can stay
   `falcon` with `[lib] name = "falcon"`); `falcon-sys` is free.
 - Maven Central: the namespace `io.github.deltartificial` must be verified on the portal, and the
-  POM needs `licenses` and `developers`.
+  POM needs `developers`.
 - npm (`falcon-wasm`), PyPI and RubyGems (`fndsa`) and NuGet (`FnDsa`) names were free when this
   was written.
