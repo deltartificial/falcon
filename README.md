@@ -14,6 +14,10 @@ Keys and signatures are byte-identical to the reference vectors; every signature
 
 `zig build bench -Doptimize=ReleaseFast`, one thread.
 
+The same keys and signatures, byte for byte, on x86_64 and arm64, Linux, macOS and Windows, with
+and without AVX and FMA: the fixed vectors of `vectors/` and fresh ones from the `fn-dsa`
+reference crate at every push ([vectors/README.md](vectors/README.md#random-seed-vectors)).
+
 ## License
 
 Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.

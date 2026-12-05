@@ -1,0 +1,97 @@
+name: portability
+
+# The same bytes on every platform: fresh random-seed vectors from the fn-dsa reference crate
+# (tools/ref/generate --random, seeds labelled by the run, so every run draws new ones), checked
+# by zig build vectors on x86_64 and arm64, Linux, macOS and Windows, native CPU and baseline CPU
+# (x86_64 without AVX or FMA, arm64 v8.0). A key pair or a signature that differs anywhere, by
+# one bit of floating point, fails its runner. scripts/check covers the fixed vectors of
+# vectors/ on ubuntu-latest and macos-15 already; this covers new seeds, more platforms and
+# CPU levels. Not a gate: check-success does not depend on it.
+on:
+  workflow_dispatch:
+    inputs:
+      count:
+        description: Vectors per degree (Falcon-512 and Falcon-1024)
+        default: "2000"
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - .github/workflows/portability.yml
+      - build.zig
+      - src/**
+      - tools/random_vectors.zig
+      - tools/ref/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  ZIG_VERSION: 0.15.2
+  COUNT: ${{ inputs.count || '2000' }}
+
+jobs:
+  generate:
+    name: fn-dsa random vectors
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust stable
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+      - name: tools/ref/generate --random
+        env:
+          FALCON_CARGO_OFFLINE: "0"
+          LABEL: run-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/vectors"
+          for logn in 9 10; do
+            tools/ref/generate --random "$logn" "$COUNT" "$LABEL" >"$RUNNER_TEMP/vectors/random-$logn.txt"
+          done
+          wc -l "$RUNNER_TEMP"/vectors/*.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: random-vectors
+          path: ${{ runner.temp }}/vectors
+          if-no-files-found: error
+
+  check:
+    name: vectors (${{ matrix.os }}, ${{ matrix.cpu }} CPU)
+    needs: generate
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-15, macos-15-intel, windows-latest]
+        cpu: [native, baseline]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: ${{ env.ZIG_VERSION }}
+          cache-key: portability
+      - name: Fresh local Zig cache
+        run: echo "ZIG_LOCAL_CACHE_DIR=$RUNNER_TEMP/zig-local-cache" >>"$GITHUB_ENV"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: random-vectors
+          path: ${{ runner.temp }}/vectors
+      - name: zig build vectors
+        env:
+          CPU: ${{ matrix.cpu }}
+        run: |
+          zig build vectors -Doptimize=ReleaseFast -Dcpu="$CPU" -- "$RUNNER_TEMP"/vectors/random-9.txt "$RUNNER_TEMP"/vectors/random-10.txt
