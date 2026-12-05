@@ -101,7 +101,8 @@ jobs:
                           print(device["udid"]); sys.exit(0)
           sys.exit("no iPhone simulator")')
           xcrun simctl list devices available | grep "$udid"
-          xcodebuild test -scheme Falcon-Package -destination "platform=iOS Simulator,id=$udid" \
+          xcodebuild -list
+          xcodebuild test -scheme Falcon -destination "platform=iOS Simulator,id=$udid" \
             -derivedDataPath "$RUNNER_TEMP/simulator" -resultBundlePath "$RUNNER_TEMP/simulator.xcresult"
       - name: Test results
         if: always()

@@ -61,7 +61,7 @@ library of `build-native`, so that Xcode builds the package, its tests included,
 scripts/package build dist swift      # at the repository root; Zig and lipo
 unzip dist/falcon-swift-*.xcframework.zip -d bindings/swift
 cd bindings/swift
-FALCON_XCFRAMEWORK=1 xcodebuild test -scheme Falcon-Package -destination 'platform=iOS Simulator,name=iPhone 16'
+FALCON_XCFRAMEWORK=1 xcodebuild test -scheme Falcon -destination 'platform=iOS Simulator,name=iPhone 16'
 ```
 
 CI (`.github/workflows/ios.yml`) checks the platform and minimum iOS of each library with `otool`,
