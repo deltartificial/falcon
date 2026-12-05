@@ -185,6 +185,16 @@ public final class SigningKey: @unchecked Sendable {
     /// A key pair from a 32-byte seed, which must come from a cryptographic random source
     /// (`SystemRandomNumberGenerator` when nil).
     public static func generate(degree: Degree = .falcon512, seed: [UInt8]? = nil) throws -> (SigningKey, VerifyingKey) {
+        var encoded = try generateEncoded(degree: degree, seed: seed)
+        defer { wipe(&encoded.signingKey) }
+        return (try SigningKey(encoded.signingKey), try VerifyingKey(encoded.verifyingKey))
+    }
+
+    /// The encoded keys of `generate(degree:seed:)`, not decoded. The caller wipes the signing key
+    /// when done with it.
+    public static func generateEncoded(degree: Degree = .falcon512, seed: [UInt8]? = nil) throws
+        -> (signingKey: [UInt8], verifyingKey: [UInt8])
+    {
         let seed = seed ?? randomBytes(seedSize)
         guard seed.count == seedSize else { throw FalconError.invalidArgument }
         let signingKeySize = degree.signingKeySize, verifyingKeySize = degree.verifyingKeySize
@@ -192,10 +202,13 @@ public final class SigningKey: @unchecked Sendable {
         var verifyingKey = [UInt8](repeating: 0, count: verifyingKeySize)
         let scratch = allocateStorage(FALCON_KEYGEN_SCRATCH_SIZE)
         defer { scratch.deallocate() }
-        try check(falcon_keygen(degree.logn, seed, &signingKey, signingKeySize, &verifyingKey, verifyingKeySize,
-                                scratch, Int(FALCON_KEYGEN_SCRATCH_SIZE)))
-        defer { wipe(&signingKey) }
-        return (try SigningKey(signingKey), try VerifyingKey(verifyingKey))
+        let status = falcon_keygen(degree.logn, seed, &signingKey, signingKeySize, &verifyingKey, verifyingKeySize,
+                                   scratch, Int(FALCON_KEYGEN_SCRATCH_SIZE))
+        guard status == FALCON_OK else {
+            wipe(&signingKey)
+            throw FalconError(status: status)
+        }
+        return (signingKey, verifyingKey)
     }
 
     /// The encoded key.
@@ -261,33 +274,62 @@ public struct BatchItem: Sendable {
     }
 }
 
+/// Items prepared once for batch verification: their signatures, contexts and messages copied into
+/// one buffer and the C array of items built, so that each `verify(workers:)` is one native call
+/// with no copy. The batch holds its keys; later changes to the items do not affect it. Thread-safe.
+public final class Batch: @unchecked Sendable {
+    public let count: Int
+    private let keys: [VerifyingKey]
+    private let buffer: UnsafeMutableRawBufferPointer
+    private let table: UnsafeMutablePointer<falcon_batch_item>
+
+    public init(_ items: [BatchItem]) {
+        let total = items.reduce(0) { $0 + $1.signature.bytes.count + $1.context.count + $1.message.count }
+        let buffer = UnsafeMutableRawBufferPointer.allocate(byteCount: max(total, 1), alignment: 1)
+        var offset = 0
+        func place(_ bytes: [UInt8]) -> UnsafePointer<UInt8> {
+            let start = buffer.baseAddress!.advanced(by: offset)
+            bytes.withUnsafeBytes { UnsafeMutableRawBufferPointer(start: start, count: bytes.count).copyMemory(from: $0) }
+            offset += bytes.count
+            return UnsafePointer(start.assumingMemoryBound(to: UInt8.self))
+        }
+        let table = UnsafeMutablePointer<falcon_batch_item>.allocate(capacity: max(items.count, 1))
+        for (index, item) in items.enumerated() {
+            (table + index).initialize(to: falcon_batch_item(
+                verifying_key: nil, verifying_key_len: 0, decoded_verifying_key: UnsafeRawPointer(item.key.storage),
+                signature: place(item.signature.bytes), signature_len: item.signature.bytes.count,
+                context: place(item.context), context_len: item.context.count,
+                message: place(item.message), message_len: item.message.count, hash_id: item.hashID.rawValue))
+        }
+        count = items.count
+        keys = items.map(\.key)
+        self.buffer = buffer
+        self.table = table
+    }
+
+    deinit {
+        table.deallocate()
+        buffer.deallocate()
+    }
+
+    /// For each item, whether `item.key.verify(...)` would return true (false for any error), on up
+    /// to `workers` threads (0: one per CPU, capped at 64).
+    public func verify(workers: Int = 0) -> [Bool] {
+        guard count > 0 else { return [] }
+        var results = [UInt8](repeating: 0, count: count)
+        let status = withExtendedLifetime(keys) {
+            falcon_verify_batch(table, count, &results, UInt32(max(workers, 0)))
+        }
+        precondition(status == FALCON_OK)
+        return results.map { $0 == 1 }
+    }
+}
+
 /// For each item, whether `item.key.verify(...)` would return true (false for any error), on up
-/// to `workers` threads (0: one per CPU, capped at 64). The inputs are copied into one buffer.
+/// to `workers` threads (0: one per CPU, capped at 64). The same as `Batch(items).verify(workers:)`;
+/// keep the `Batch` to verify the items again.
 public func verifyBatch(_ items: [BatchItem], workers: Int = 0) -> [Bool] {
-    let total = items.reduce(0) { $0 + $1.signature.bytes.count + $1.context.count + $1.message.count }
-    let buffer = UnsafeMutableRawBufferPointer.allocate(byteCount: max(total, 1), alignment: 1)
-    defer { buffer.deallocate() }
-    var offset = 0
-    func place(_ bytes: [UInt8]) -> UnsafePointer<UInt8> {
-        let start = buffer.baseAddress!.advanced(by: offset)
-        bytes.withUnsafeBytes { UnsafeMutableRawBufferPointer(start: start, count: bytes.count).copyMemory(from: $0) }
-        offset += bytes.count
-        return UnsafePointer(start.assumingMemoryBound(to: UInt8.self))
-    }
-    var native = items.map { item in
-        falcon_batch_item(
-            verifying_key: nil, verifying_key_len: 0, decoded_verifying_key: UnsafeRawPointer(item.key.storage),
-            signature: place(item.signature.bytes), signature_len: item.signature.bytes.count,
-            context: place(item.context), context_len: item.context.count,
-            message: place(item.message), message_len: item.message.count, hash_id: item.hashID.rawValue)
-    }
-    var results = [UInt8](repeating: 0, count: items.count)
-    let count = items.count
-    let status = withExtendedLifetime(items) {
-        falcon_verify_batch(&native, count, &results, UInt32(max(workers, 0)))
-    }
-    precondition(status == FALCON_OK)
-    return results.map { $0 == 1 }
+    Batch(items).verify(workers: workers)
 }
 
 /// A pthread mutex at a stable address.

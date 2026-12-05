@@ -53,6 +53,9 @@ struct VectorTests {
                 let (signingKey, verifyingKey) = try SigningKey.generate(degree: degree, seed: seed)
                 #expect(hex(signingKey.bytes) == row[2])
                 #expect(hex(verifyingKey.bytes) == row[3])
+                let encoded = try SigningKey.generateEncoded(degree: degree, seed: seed)
+                #expect(hex(encoded.signingKey) == row[2])
+                #expect(hex(encoded.verifyingKey) == row[3])
             }
         }
     }

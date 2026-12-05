@@ -14,6 +14,8 @@ pair.verifyingKey().verify(signature, message, context, HashId.RAW); // true or 
 pair.signingKey().sign(digest, context, HashId.SHA256, randomness); // pre-hashed, explicit randomness
 List<BatchItem> items = List.of(new BatchItem(pair.verifyingKey(), signature, message, context, HashId.RAW));
 boolean[] valid = Falcon.verifyBatch(items, 0); // {true}, on every core
+Batch batch = new Batch(items); // prepared once: batch.verify(0) is one native call, no copy
+KeyPair.Encoded encoded = KeyPair.generateEncoded(Degree.FALCON_512, seed); // encoded keys, not decoded
 ```
 
 ```kotlin
@@ -24,12 +26,18 @@ val (signingKey, verifyingKey) = keyPair(Degree.FALCON_1024)
 val signature = signingKey.sign(message, context = context)
 verifyingKey.verify(signature, message, context = context)
 listOf(batchItem(verifyingKey, signature, message, context)).verifyAll()
+val batch = items.toBatch() // batch.verifyAll(workers = 0), again and again
+val (signingBytes, verifyingBytes) = encodedKeyPair(Degree.FALCON_512, seed)
 ```
 
 `new SigningKey(bytes)` and `new VerifyingKey(bytes)` decode an encoded key once (`toBytes()` gives
 it back); `verify` returns false for a signature that does not verify and throws
 `FalconException` (with its `status()`) for a bad argument. A `SigningKey` holds 120 KiB of
-native memory, signs one signature at a time and is wiped by `close()` or when collected.
+native memory, signs one signature at a time and is wiped by `close()` or when collected. A `Batch`
+copies the signatures, contexts and messages of its items into one direct buffer and has the shim
+build the C array of items once, so that `verify` is one JNI call that copies nothing in
+(`Falcon.verifyBatch` builds a `Batch` for one call); `KeyPair.generateEncoded` returns the encoded
+keys of `KeyPair.generate` without decoding them.
 
 ## Build and link
 

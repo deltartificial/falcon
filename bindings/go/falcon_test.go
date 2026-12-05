@@ -135,6 +135,9 @@ func TestNegatives(t *testing.T) {
 	if _, _, err := GenerateKey(Degree(256), [SeedSize]byte{}); !errors.Is(err, ErrInvalidArgument) {
 		t.Errorf("degree 256: %v", err)
 	}
+	if _, _, err := GenerateKeyEncoded(Degree(256), [SeedSize]byte{}); !errors.Is(err, ErrInvalidArgument) {
+		t.Errorf("encoded degree 256: %v", err)
+	}
 	sk.Destroy()
 	if _, err := sk.Sign(randomness, nil, HashRaw, nil); !errors.Is(err, ErrNotDecoded) {
 		t.Errorf("destroyed key: %v", err)

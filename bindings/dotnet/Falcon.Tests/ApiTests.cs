@@ -80,6 +80,7 @@ public class ApiTests
         AssertStatus(Status.InvalidSigningKey, () => new SigningKey(bad));
         Assert.Throws<ArgumentException>(() => signingKey.Sign(Message, default, HashId.Raw, new byte[39]));
         Assert.Throws<ArgumentException>(() => SigningKey.Generate(Degree.Falcon512, new byte[31]));
+        Assert.Throws<ArgumentException>(() => SigningKey.GenerateEncoded(Degree.Falcon512, new byte[31]));
         Assert.Throws<ArgumentOutOfRangeException>(() => SigningKey.Generate((Degree)256));
     }
 
@@ -133,6 +134,16 @@ public class ApiTests
                 Assert.Equal(expected[..count], VerifyingKey.VerifyBatch(all[..count], workers));
             }
         }
+        using var batch = new Batch(all);
+        Assert.Equal(all.Count, batch.Count);
+        foreach (var workers in new[] { 0, 1, 3 })
+        {
+            Assert.Equal(expected, batch.Verify(workers));
+        }
+        batch.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => batch.Verify());
+        using var empty = new Batch([]);
+        Assert.Empty(empty.Verify());
     }
 
     private static bool OneByOne(BatchItem item)

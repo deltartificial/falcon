@@ -20,6 +20,9 @@ public class VectorTests
             var (signingKey, verifyingKey) = SigningKey.Generate(degree, KnownAnswerStream(degree, int.Parse(row[1]))[..32]);
             Assert.Equal(row[2], Convert.ToHexStringLower(signingKey.ToArray()));
             Assert.Equal(row[3], Convert.ToHexStringLower(verifyingKey.ToArray()));
+            var encoded = SigningKey.GenerateEncoded(degree, KnownAnswerStream(degree, int.Parse(row[1]))[..32]);
+            Assert.Equal(row[2], Convert.ToHexStringLower(encoded.SigningKey));
+            Assert.Equal(row[3], Convert.ToHexStringLower(encoded.VerifyingKey));
         }
     }
 

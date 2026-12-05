@@ -35,6 +35,9 @@ class FalconTest {
         val seed = ByteArray(32) { it.toByte() }
         val randomness = ByteArray(40) { it.toByte() }
         val (first, _) = keyPair(seed = seed)
+        val (encodedSigningKey, encodedVerifyingKey) = encodedKeyPair(seed = seed)
+        assertTrue(encodedSigningKey.contentEquals(first.toBytes()))
+        assertTrue(encodedVerifyingKey.contentEquals(first.verifyingKey().toBytes()))
         val second = SigningKey(first.toBytes())
         assertEquals(first.sign(message, randomness = randomness), second.sign(message, randomness = randomness))
         second.use { it.sign(message) }
@@ -70,5 +73,8 @@ class FalconTest {
         }
         assertEquals(List(40) { it % 4 == 0 }, items.verifyAll())
         assertEquals(List(40) { it % 4 == 0 }, items.verifyAll(workers = 3))
+        val batch = items.toBatch()
+        assertEquals(List(40) { it % 4 == 0 }, batch.verifyAll())
+        assertEquals(List(40) { it % 4 == 0 }, batch.verifyAll(workers = 3))
     }
 }

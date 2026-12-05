@@ -104,21 +104,25 @@ JNIEXPORT jint JNICALL Java_falcon_Native_verifyDecoded(JNIEnv *env, jclass clas
     return status;
 }
 
-/* Item i: keys[i], hash_ids[i], and its signature, context and message in data at the offsets and
- * lengths layout[6 i .. 6 i + 5]. data is a direct ByteBuffer: no array is held across the call. */
-JNIEXPORT jint JNICALL Java_falcon_Native_verifyBatch(JNIEnv *env, jclass class, jobjectArray keys, jobject data,
-                                                      jintArray layout, jintArray hash_ids, jbyteArray results,
-                                                      jint workers) {
+JNIEXPORT jint JNICALL Java_falcon_Native_batchItemSize(JNIEnv *env, jclass class) {
+    (void)env;
+    (void)class;
+    return (jint)sizeof(falcon_batch_item);
+}
+
+/* Fills table, a direct ByteBuffer of count items, with item i: keys[i], hash_ids[i], and its
+ * signature, context and message in data at the offsets and lengths layout[6 i .. 6 i + 5]. keys,
+ * data and table are direct ByteBuffers, which the caller keeps alive as long as the table. */
+JNIEXPORT jint JNICALL Java_falcon_Native_batchTable(JNIEnv *env, jclass class, jobjectArray keys, jobject data,
+                                                     jintArray layout, jintArray hash_ids, jobject table) {
     (void)class;
     size_t count = LENGTH(keys);
     if (count == 0) return FALCON_OK;
-    falcon_batch_item *items = calloc(count, sizeof *items);
-    uint8_t *flags = malloc(count);
+    falcon_batch_item *items = STORAGE(table);
+    if (items == NULL || STORAGE_LEN(table) < count * sizeof *items) return FALCON_ERROR_BUFFER_LENGTH;
     jint *offsets = malloc(count * 6 * sizeof *offsets);
     jint *hashes = malloc(count * sizeof *hashes);
-    if (items == NULL || flags == NULL || offsets == NULL || hashes == NULL) {
-        free(items);
-        free(flags);
+    if (offsets == NULL || hashes == NULL) {
         free(offsets);
         free(hashes);
         return FALCON_ERROR_INVALID_ARGUMENT;
@@ -129,21 +133,37 @@ JNIEXPORT jint JNICALL Java_falcon_Native_verifyBatch(JNIEnv *env, jclass class,
     for (size_t i = 0; i < count; i += 1) {
         jobject key = (*env)->GetObjectArrayElement(env, keys, (jsize)i);
         const jint *item = offsets + 6 * i;
-        items[i].decoded_verifying_key = STORAGE(key);
+        falcon_batch_item entry = {0};
+        entry.decoded_verifying_key = STORAGE(key);
         (*env)->DeleteLocalRef(env, key);
-        items[i].signature = bytes + item[0];
-        items[i].signature_len = (size_t)item[1];
-        items[i].context = bytes + item[2];
-        items[i].context_len = (size_t)item[3];
-        items[i].message = bytes + item[4];
-        items[i].message_len = (size_t)item[5];
-        items[i].hash_id = (uint32_t)hashes[i];
+        entry.signature = bytes + item[0];
+        entry.signature_len = (size_t)item[1];
+        entry.context = bytes + item[2];
+        entry.context_len = (size_t)item[3];
+        entry.message = bytes + item[4];
+        entry.message_len = (size_t)item[5];
+        entry.hash_id = (uint32_t)hashes[i];
+        items[i] = entry;
     }
-    int status = falcon_verify_batch(items, count, flags, (unsigned)workers);
-    (*env)->SetByteArrayRegion(env, results, 0, (jsize)count, (const jbyte *)flags);
-    free(items);
-    free(flags);
     free(offsets);
     free(hashes);
+    return FALCON_OK;
+}
+
+/* Verifies the count items of table (filled by batchTable) into results, with no copy of the items. */
+JNIEXPORT jint JNICALL Java_falcon_Native_verifyBatchTable(JNIEnv *env, jclass class, jobject table, jint count,
+                                                           jbyteArray results, jint workers) {
+    (void)class;
+    if (count <= 0) return FALCON_OK;
+    const falcon_batch_item *items = STORAGE(table);
+    if (items == NULL || STORAGE_LEN(table) < (size_t)count * sizeof *items || LENGTH(results) < (size_t)count) {
+        return FALCON_ERROR_BUFFER_LENGTH;
+    }
+    /* Not a critical region: the call blocks for the whole batch. */
+    uint8_t *flags = malloc((size_t)count);
+    if (flags == NULL) return FALCON_ERROR_INVALID_ARGUMENT;
+    int status = falcon_verify_batch(items, (size_t)count, flags, (unsigned)workers);
+    (*env)->SetByteArrayRegion(env, results, 0, count, (const jbyte *)flags);
+    free(flags);
     return status;
 }

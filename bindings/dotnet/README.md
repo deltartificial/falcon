@@ -16,12 +16,17 @@ using (signingKey)
     signingKey.Sign(destination, digest, default, HashId.Sha256, randomness); // pre-hashed, into a Span<byte>
 }
 bool[] valid = VerifyingKey.VerifyBatch([new BatchItem(verifyingKey, signature, message)], workers: 0); // every core
+using var batch = new Batch(items); // prepared once in native memory: batch.Verify(workers: 0) is one native call
+var (signingBytes, verifyingBytes) = SigningKey.GenerateEncoded(Degree.Falcon512, seed); // encoded keys, not decoded
 ```
 
 `new SigningKey(bytes)` and `new VerifyingKey(bytes)` decode an encoded key (`ToArray()` gives it
 back); keys are decoded once into aligned native memory. `Verify` returns `false` for a signature
 that does not verify and throws `FalconException` (with its `Status`) for a bad argument. A
-`SigningKey` signs one signature at a time and is wiped by `Dispose` (or when collected).
+`SigningKey` signs one signature at a time and is wiped by `Dispose` (or when collected). A `Batch`
+copies the signatures, messages and contexts of its items into native memory and builds the C array
+of items once (`VerifyBatch` builds one for a single call), until `Dispose`; `GenerateEncoded`
+returns the encoded keys of `Generate` without decoding them.
 
 ## Library
 

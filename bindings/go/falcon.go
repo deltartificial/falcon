@@ -150,17 +150,8 @@ type Signature []byte
 // GenerateKey derives a key pair from a 32-byte seed, which must come from a cryptographic
 // random source.
 func GenerateKey(degree Degree, seed [SeedSize]byte) (*SigningKey, *VerifyingKey, error) {
-	if degree.logn() == 0 {
-		return nil, nil, ErrInvalidArgument
-	}
-	signingKey := make([]byte, degree.SigningKeySize())
-	verifyingKey := make([]byte, degree.VerifyingKeySize())
-	scratch := storage(C.FALCON_KEYGEN_SCRATCH_SIZE)
-	status := C.falcon_keygen(degree.logn(), (*C.uint8_t)(unsafe.Pointer(&seed[0])),
-		bytePointer(signingKey), C.size_t(len(signingKey)),
-		bytePointer(verifyingKey), C.size_t(len(verifyingKey)),
-		storagePointer(scratch), storageLength(scratch))
-	if err := check(status); err != nil {
+	signingKey, verifyingKey, err := GenerateKeyEncoded(degree, seed)
+	if err != nil {
 		return nil, nil, err
 	}
 	sk, err := NewSigningKey(signingKey)
@@ -173,6 +164,26 @@ func GenerateKey(degree Degree, seed [SeedSize]byte) (*SigningKey, *VerifyingKey
 		return nil, nil, err
 	}
 	return sk, vk, nil
+}
+
+// GenerateKeyEncoded is GenerateKey returning the encoded keys, not decoded. The caller wipes
+// signingKey (clear) when done with it.
+func GenerateKeyEncoded(degree Degree, seed [SeedSize]byte) (signingKey, verifyingKey []byte, err error) {
+	if degree.logn() == 0 {
+		return nil, nil, ErrInvalidArgument
+	}
+	signingKey = make([]byte, degree.SigningKeySize())
+	verifyingKey = make([]byte, degree.VerifyingKeySize())
+	scratch := storage(C.FALCON_KEYGEN_SCRATCH_SIZE)
+	status := C.falcon_keygen(degree.logn(), (*C.uint8_t)(unsafe.Pointer(&seed[0])),
+		bytePointer(signingKey), C.size_t(len(signingKey)),
+		bytePointer(verifyingKey), C.size_t(len(verifyingKey)),
+		storagePointer(scratch), storageLength(scratch))
+	if err := check(status); err != nil {
+		clear(signingKey)
+		return nil, nil, err
+	}
+	return signingKey, verifyingKey, nil
 }
 
 // SigningKey is a decoded signing key. Sign is safe for concurrent use; signatures with one key
