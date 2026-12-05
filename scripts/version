@@ -4,8 +4,10 @@
 #        scripts/version set X.Y.Z   writes X.Y.Z into build.zig.zon and every manifest
 # build.zig.zon is the source of truth. The other manifests: the Rust workspace version
 # (bindings/rust/Cargo.toml) and its packages in bindings/rust/Cargo.lock, the Python project
-# (bindings/python/pyproject.toml) and the Node package (bindings/node/package.json). The Go module
-# has none: Go takes its version from a bindings/go/vX.Y.Z tag.
+# (bindings/python/pyproject.toml), the Node package (bindings/node/package.json), the Gradle
+# build (bindings/java/gradle.properties), the gem (bindings/ruby/lib/fndsa/version.rb) and the
+# NuGet package (bindings/dotnet/Falcon/Falcon.csproj). The Go module and the Swift package have
+# none: they take their versions from tags.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 zon=build.zig.zon
@@ -14,6 +16,9 @@ lock=bindings/rust/Cargo.lock
 packages="falcon falcon-sys"
 pyproject=bindings/python/pyproject.toml
 package_json=bindings/node/package.json
+gradle_properties=bindings/java/gradle.properties
+version_rb=bindings/ruby/lib/fndsa/version.rb
+csproj=bindings/dotnet/Falcon/Falcon.csproj
 
 zon_version() {
     sed -n 's/^    \.version = "\([^"]*\)",$/\1/p' "$zon"
@@ -32,6 +37,15 @@ pyproject_version() {
 }
 package_json_version() {
     sed -n 's/^  "version": "\([^"]*\)",$/\1/p' "$package_json"
+}
+gradle_version() {
+    sed -n 's/^version=//p' "$gradle_properties"
+}
+gem_version() {
+    sed -n 's/^  VERSION = "\([^"]*\)"$/\1/p' "$version_rb"
+}
+csproj_version() {
+    sed -n 's/^    <Version>\([^<]*\)<\/Version>$/\1/p' "$csproj"
 }
 # rewrite FILE AWK_PROGRAM [AWK_ARGUMENTS...]: replaces FILE with the program's output.
 rewrite() {
@@ -66,6 +80,21 @@ check() {
         echo "$package_json: version '$found', $zon has '$expected'" >&2
         status=1
     fi
+    found=$(gradle_version)
+    if [ "$found" != "$expected" ]; then
+        echo "$gradle_properties: version '$found', $zon has '$expected'" >&2
+        status=1
+    fi
+    found=$(gem_version)
+    if [ "$found" != "$expected" ]; then
+        echo "$version_rb: VERSION '$found', $zon has '$expected'" >&2
+        status=1
+    fi
+    found=$(csproj_version)
+    if [ "$found" != "$expected" ]; then
+        echo "$csproj: Version '$found', $zon has '$expected'" >&2
+        status=1
+    fi
     for package in $packages; do
         found=$(lock_version "$package")
         if [ "$found" != "$expected" ]; then
@@ -92,6 +121,11 @@ set_version() {
         section == "[project]" && /^version = "/ { $0 = "version = \"" version "\"" }
         { print }' -v version="$version"
     rewrite "$package_json" '/^  "version": "[^"]*",$/ { $0 = "  \"version\": \"" version "\"," } { print }' \
+        -v version="$version"
+    rewrite "$gradle_properties" '/^version=/ { $0 = "version=" version } { print }' -v version="$version"
+    rewrite "$version_rb" '/^  VERSION = "[^"]*"$/ { $0 = "  VERSION = \"" version "\"" } { print }' \
+        -v version="$version"
+    rewrite "$csproj" '/^    <Version>[^<]*<\/Version>$/ { $0 = "    <Version>" version "</Version>" } { print }' \
         -v version="$version"
     for package in $packages; do
         rewrite "$lock" '/^name = "/ { current = $3; gsub(/"/, "", current) }

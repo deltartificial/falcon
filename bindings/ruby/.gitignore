@@ -1,0 +1,4 @@
+*.gem
+lib/*.so
+lib/*.dylib
+lib/*.dll

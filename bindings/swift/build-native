@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Builds libfalcon.a (ReleaseFast, this CPU) into bindings/swift/.native/lib without the shared
+# library, so that SwiftPM links the static one. On macOS it targets macOS 13, the package's
+# minimum. ZIG: the zig binary.
+set -euo pipefail
+swift_dir="$(cd "$(dirname "$0")" && pwd)"
+prefix="$swift_dir/.native"
+target=()
+if [ "$(uname -s)" = Darwin ]; then
+    target=(-Dtarget="$(uname -m | sed 's/arm64/aarch64/')-macos.13.0" -Dcpu=native)
+fi
+rm -rf "$prefix"
+(cd "$swift_dir/../.." && "${ZIG:-zig}" build -Doptimize=ReleaseFast ${target[@]+"${target[@]}"} --prefix "$prefix")
+rm -f "$prefix"/lib/libfalcon.so* "$prefix"/lib/libfalcon.dylib
+test -f "$prefix/lib/libfalcon.a"

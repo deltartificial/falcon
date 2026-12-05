@@ -1,0 +1,33 @@
+require "fileutils"
+require "rake/testtask"
+require "tmpdir"
+
+ROOT = File.expand_path("../..", __dir__)
+
+Rake::TestTask.new(:test) do |task|
+  task.libs = %w[lib test]
+  task.test_files = FileList["test/test_*.rb"]
+  task.warning = true
+end
+
+desc "Build the shared library with Zig (FALCON_ZIG: the zig binary) into lib/ for packaging"
+task :native do
+  windows = Gem.win_platform?
+  name = if windows then "falcon.dll"
+         elsif RUBY_PLATFORM.include?("darwin") then "libfalcon.dylib"
+         else "libfalcon.so"
+         end
+  Dir.mktmpdir do |prefix|
+    Dir.chdir(ROOT) do
+      sh ENV.fetch("FALCON_ZIG", "zig"), "build", "-Doptimize=ReleaseFast", "-Dcpu=baseline", "--prefix", prefix
+    end
+    FileUtils.cp(File.join(prefix, windows ? "bin" : "lib", name), File.join(__dir__, "lib", name))
+  end
+end
+
+desc "Time signing and verification (bench.c times the C ABI the same way)"
+task :bench do
+  ruby "-Ilib", "bench.rb"
+end
+
+task default: :test

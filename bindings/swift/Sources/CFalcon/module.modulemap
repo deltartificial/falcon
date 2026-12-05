@@ -1,0 +1,5 @@
+module CFalcon [system] {
+    header "../../../../include/falcon.h"
+    link "falcon"
+    export *
+}
