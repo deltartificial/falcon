@@ -54,7 +54,8 @@ target depending on it. There is no `Package.swift` at the repository root:
 ## iOS
 
 `FALCON_XCFRAMEWORK=1` makes `CFalcon` the `CFalcon.xcframework` in this directory instead of the
-library of `build-native`, so that Xcode builds the package, its tests included, for iOS:
+library of `build-native`, so that Xcode builds the package, its tests included, for iOS
+(`falcon-bench`, a command-line tool, stays with `build-native`):
 
 ```sh
 scripts/package build dist swift      # at the repository root; Zig and lipo
