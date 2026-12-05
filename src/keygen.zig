@@ -184,4 +184,5 @@ test {
     _ = @import("keygen/fxp.zig");
     _ = @import("keygen/mp31.zig");
     _ = @import("keygen/zint31.zig");
+    _ = @import("keygen/bezout.zig");
 }

@@ -64,17 +64,19 @@ pub fn modSmallSigned(d: []const u32, len: usize, stride: usize, p: u32, p0i: u3
 }
 
 /// modSmallUnsigned for `mp.lanes` consecutive integers, the first word of each at d[0..lanes].
-fn modSmallUnsignedLanes(d: []const u32, len: usize, stride: usize, p: u32, p0i: u32, r2: u32) mp.Lanes {
-    const modulus: mp.Lanes = @splat(p);
-    const inverse: mp.Lanes = @splat(p0i);
-    const z: mp.Lanes = @splat(mp.half(r2, p));
-    var x: mp.Lanes = @splat(0);
+/// modSmallUnsigned of `width` integers side by side: d[k..] for k < width.
+fn modSmallUnsignedLanes(comptime width: usize, d: []const u32, len: usize, stride: usize, p: u32, p0i: u32, r2: u32) @Vector(width, u32) {
+    const Words = @Vector(width, u32);
+    const modulus: Words = @splat(p);
+    const inverse: Words = @splat(p0i);
+    const z: Words = @splat(mp.half(r2, p));
+    var x: Words = @splat(0);
     var j = len * stride;
     while (j > 0) {
         j -= stride;
-        x = mp.mmulLanes(x, z, modulus, inverse);
-        const word: mp.Lanes = d[j..][0..mp.lanes].*;
-        x = mp.addLanes(x, mp.subLanes(word, modulus, modulus), modulus);
+        x = mp.mmulOf(width, x, z, modulus, inverse);
+        const word: Words = d[j..][0..width].*;
+        x = mp.addOf(width, x, mp.subOf(width, word, modulus, modulus), modulus);
     }
     return x;
 }
@@ -84,7 +86,7 @@ pub fn modSmallSignedRow(out: []u32, d: []const u32, len: usize, stride: usize, 
     var j: usize = 0;
     if (len > 0) {
         while (j + mp.lanes <= out.len) : (j += mp.lanes) {
-            const r = modSmallUnsignedLanes(d[j..], len, stride, p, p0i, r2);
+            const r = modSmallUnsignedLanes(mp.lanes, d[j..], len, stride, p, p0i, r2);
             const top: mp.Lanes = d[j + stride * (len - 1) ..][0..mp.lanes].*;
             const negative = @as(mp.Lanes, @splat(0)) -% (top >> @splat(30));
             out[j..][0..mp.lanes].* = mp.subLanes(r, @as(mp.Lanes, @splat(rx)) & negative, @splat(p));
@@ -132,20 +134,27 @@ fn normZero(x: []u32, stride: usize, m: []const u32) void {
 }
 
 /// One CRT step of rebuildCrt for `mp.lanes` consecutive integers, words at stride n.
-fn rebuildLanes(xq: []u32, i: usize, n: usize, prime: mp.SmallPrime, products: []const u32) void {
-    const modulus: mp.Lanes = @splat(prime.p);
-    const xp: mp.Lanes = xq[i * n ..][0..mp.lanes].*;
-    const xr = modSmallUnsignedLanes(xq, i, n, prime.p, prime.p0i, prime.r2);
-    const xt = mp.mmulLanes(@splat(prime.s), mp.subLanes(xp, xr, modulus), modulus, @splat(prime.p0i));
-    const Wide = @Vector(mp.lanes, u64);
+/// One CRT step for `width` integers side by side: xq[k..] for k < width.
+fn rebuildLanes(comptime width: usize, xq: []u32, i: usize, n: usize, prime: mp.SmallPrime, products: []const u32) void {
+    const Words = @Vector(width, u32);
+    const Wide = @Vector(width, u64);
+    const modulus: Words = @splat(prime.p);
+    const xp: Words = xq[i * n ..][0..width].*;
+    var xr: Words = undefined;
+    if (width >= mp.lanes) {
+        xr = modSmallUnsignedLanes(width, xq, i, n, prime.p, prime.p0i, prime.r2);
+    } else {
+        inline for (0..width) |lane| xr[lane] = modSmallUnsigned(xq[lane..], i, n, prime.p, prime.p0i, prime.r2);
+    }
+    const xt = mp.mmulOf(width, @splat(prime.s), mp.subOf(width, xp, xr, modulus), modulus, @splat(prime.p0i));
     var carry: Wide = @splat(0);
     for (products, 0..) |word, j| {
-        const current: mp.Lanes = xq[j * n ..][0..mp.lanes].*;
+        const current: Words = xq[j * n ..][0..width].*;
         const z = @as(Wide, xt) * @as(Wide, @splat(word)) + @as(Wide, current) + carry;
-        xq[j * n ..][0..mp.lanes].* = @as(mp.Lanes, @truncate(z)) & @as(mp.Lanes, @splat(word_mask));
+        xq[j * n ..][0..width].* = @as(Words, @truncate(z)) & @as(Words, @splat(word_mask));
         carry = z >> @splat(word_bits);
     }
-    xq[i * n ..][0..mp.lanes].* = @as(mp.Lanes, @truncate(carry));
+    xq[i * n ..][0..width].* = @as(Words, @truncate(carry));
 }
 
 pub fn rebuildCrt(xx: []u32, xlen: usize, n: usize, num_sets: usize, normalize_signed: bool, tmp: []u32) void {
@@ -157,7 +166,10 @@ pub fn rebuildCrt(xx: []u32, xlen: usize, n: usize, num_sets: usize, normalize_s
         for (0..num_sets) |set_index| {
             const set_base = set_index * n * xlen;
             var k: usize = 0;
-            while (k + mp.lanes <= n) : (k += mp.lanes) rebuildLanes(xx[set_base + k ..], i, n, prime, tmp[0..i]);
+            while (k + 2 * mp.lanes <= n) : (k += 2 * mp.lanes) rebuildLanes(2 * mp.lanes, xx[set_base + k ..], i, n, prime, tmp[0..i]);
+            while (k + mp.lanes <= n) : (k += mp.lanes) rebuildLanes(mp.lanes, xx[set_base + k ..], i, n, prime, tmp[0..i]);
+            while (k + 4 <= n) : (k += 4) rebuildLanes(4, xx[set_base + k ..], i, n, prime, tmp[0..i]);
+            while (k + 2 <= n) : (k += 2) rebuildLanes(2, xx[set_base + k ..], i, n, prime, tmp[0..i]);
             while (k < n) : (k += 1) {
                 const xq = xx[set_base + k ..];
                 const xp = xq[i * n];

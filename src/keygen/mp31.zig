@@ -60,17 +60,39 @@ pub const Lanes = @Vector(lanes, u32);
 const Wide = @Vector(lanes, u64);
 
 pub inline fn topBitMaskLanes(x: Lanes) Lanes {
-    return @bitCast(@as(@Vector(lanes, i32), @bitCast(x)) >> @splat(31));
+    return topBitMaskOf(lanes, x);
 }
 
 pub inline fn addLanes(a: Lanes, b: Lanes, p: Lanes) Lanes {
-    const d = a +% b -% p;
-    return d +% (p & topBitMaskLanes(d));
+    return addOf(lanes, a, b, p);
 }
 
 pub inline fn subLanes(a: Lanes, b: Lanes, p: Lanes) Lanes {
+    return subOf(lanes, a, b, p);
+}
+
+/// The vector forms for any width: `width` integers side by side.
+pub inline fn topBitMaskOf(comptime width: usize, x: @Vector(width, u32)) @Vector(width, u32) {
+    return @bitCast(@as(@Vector(width, i32), @bitCast(x)) >> @splat(31));
+}
+
+pub inline fn addOf(comptime width: usize, a: @Vector(width, u32), b: @Vector(width, u32), p: @Vector(width, u32)) @Vector(width, u32) {
+    const d = a +% b -% p;
+    return d +% (p & topBitMaskOf(width, d));
+}
+
+pub inline fn subOf(comptime width: usize, a: @Vector(width, u32), b: @Vector(width, u32), p: @Vector(width, u32)) @Vector(width, u32) {
     const d = a -% b;
-    return d +% (p & topBitMaskLanes(d));
+    return d +% (p & topBitMaskOf(width, d));
+}
+
+pub inline fn mmulOf(comptime width: usize, a: @Vector(width, u32), b: @Vector(width, u32), p: @Vector(width, u32), p0i: @Vector(width, u32)) @Vector(width, u32) {
+    const Words = @Vector(width, u32);
+    const Doubles = @Vector(width, u64);
+    const z = @as(Doubles, a) * @as(Doubles, b);
+    const w = @as(Words, @truncate(z)) *% p0i;
+    const d = @as(Words, @truncate((z + @as(Doubles, w) * @as(Doubles, p)) >> @splat(32))) -% p;
+    return d +% (p & topBitMaskOf(width, d));
 }
 
 pub inline fn halfLanes(a: Lanes, p: Lanes) Lanes {
@@ -79,10 +101,7 @@ pub inline fn halfLanes(a: Lanes, p: Lanes) Lanes {
 }
 
 pub inline fn mmulLanes(a: Lanes, b: Lanes, p: Lanes, p0i: Lanes) Lanes {
-    const z = @as(Wide, a) * @as(Wide, b);
-    const w = @as(Lanes, @truncate(z)) *% p0i;
-    const d = @as(Lanes, @truncate((z + @as(Wide, w) * @as(Wide, p)) >> @splat(32))) -% p;
-    return d +% (p & topBitMaskLanes(d));
+    return mmulOf(lanes, a, b, p, p0i);
 }
 
 pub fn rx31(exponent: u32, p: u32, p0i: u32, r2: u32) u32 {

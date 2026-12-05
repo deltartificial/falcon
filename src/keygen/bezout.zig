@@ -1,0 +1,302 @@
+//! Bezout coefficients of two odd integers of 31-bit words (zint31), computed on 62-bit limbs
+//! with 62 steps of the binary GCD per pass (Pornin, "Optimized Binary GCD for Modular
+//! Inversion", 2020): half the passes over half the limbs of the 31-bit version. The result,
+//! 0 <= u < y and 0 <= v < x with x*u - y*v = 1, is unique, so it is the 31-bit version's.
+const std = @import("std");
+
+const word_bits = 31;
+const word_mask: u32 = (1 << word_bits) - 1;
+const limb_bits = 62;
+const limb_mask: u64 = (1 << limb_bits) - 1;
+/// Steps of the binary GCD per pass over the limbs.
+const steps = limb_bits;
+/// Longest operand, in 31-bit words: the resultants of Falcon-1024.
+pub const words_max = 207;
+const limbs_max = (words_max + 1) / 2;
+
+const Factors = struct { xa: i64, xb: i64, ya: i64, yb: i64 };
+
+fn limbCount(words: usize) usize {
+    return (words + 1) / 2;
+}
+
+fn toLimbs(limbs: []u64, words: []const u32) void {
+    std.debug.assert(limbs.len == limbCount(words.len));
+    for (limbs, 0..) |*limb, index| {
+        const low: u64 = words[2 * index];
+        const high: u64 = if (2 * index + 1 < words.len) words[2 * index + 1] else 0;
+        limb.* = low | (high << word_bits);
+    }
+}
+
+fn toWords(words: []u32, limbs: []const u64) void {
+    std.debug.assert(limbs.len == limbCount(words.len));
+    for (words, 0..) |*word, index| {
+        word.* = @as(u32, @truncate(limbs[index / 2] >> @intCast(word_bits * (index % 2)))) & word_mask;
+    }
+}
+
+/// -1/m mod 2^62 for odd m.
+fn negInverse(m: u64) u64 {
+    std.debug.assert(m & 1 == 1);
+    var y = 2 -% m;
+    for (0..5) |_| y *%= 2 -% m *% y;
+    return (0 -% y) & limb_mask;
+}
+
+inline fn signMask(x: i64) u64 {
+    return @bitCast(x >> 63);
+}
+
+/// Two's complement negation of the limbs when `negative` is all ones.
+fn negate(a: []u64, negative: u64) void {
+    var carry = negative & 1;
+    for (a) |*limb| {
+        const z = (limb.* ^ (negative & limb_mask)) + carry;
+        limb.* = z & limb_mask;
+        carry = z >> limb_bits;
+    }
+}
+
+/// (a*xa + b*xb) / 2^62 and (a*ya + b*yb) / 2^62, both exact, into a and b; negative results are
+/// negated. Returns the masks of the negated ones.
+fn linearDivide(a: []u64, b: []u64, f: Factors) [2]u64 {
+    std.debug.assert(a.len == b.len);
+    var carry_a: i128 = 0;
+    var carry_b: i128 = 0;
+    for (a, b, 0..) |aw, bw, index| {
+        const za = @as(i128, aw) * f.xa + @as(i128, bw) * f.xb + carry_a;
+        const zb = @as(i128, aw) * f.ya + @as(i128, bw) * f.yb + carry_b;
+        if (index > 0) {
+            a[index - 1] = @as(u64, @truncate(@as(u128, @bitCast(za)))) & limb_mask;
+            b[index - 1] = @as(u64, @truncate(@as(u128, @bitCast(zb)))) & limb_mask;
+        }
+        carry_a = za >> limb_bits;
+        carry_b = zb >> limb_bits;
+    }
+    const top_a: i64 = @intCast(carry_a);
+    const top_b: i64 = @intCast(carry_b);
+    a[a.len - 1] = @as(u64, @bitCast(top_a)) & limb_mask;
+    b[b.len - 1] = @as(u64, @bitCast(top_b)) & limb_mask;
+    const negative_a = signMask(top_a);
+    const negative_b = signMask(top_b);
+    negate(a, negative_a);
+    negate(b, negative_b);
+    return .{ negative_a, negative_b };
+}
+
+/// Bring a value of (-m, 2m), whose top limb holds the full signed high part, back into [0, m).
+fn finishModular(a: []u64, m: []const u64) void {
+    const top = a.len - 1;
+    const negative = signMask(@bitCast(a[top]));
+    var borrow: u64 = 0;
+    for (a[0..top], m[0..top]) |aw, mw| borrow = (aw -% mw -% borrow) >> 63;
+    const at_least_m: u64 = @intFromBool(a[top] >= m[top] + borrow);
+    const subtract = ~negative & (0 -% at_least_m);
+    var carry: i64 = 0;
+    for (a[0..top], m[0..top]) |*aw, mw| {
+        const delta: i64 = @as(i64, @bitCast(mw & negative)) - @as(i64, @bitCast(mw & subtract));
+        const z = @as(i64, @bitCast(aw.*)) + delta + carry;
+        aw.* = @as(u64, @bitCast(z)) & limb_mask;
+        carry = z >> limb_bits;
+    }
+    const top_delta = (m[top] & negative) -% (m[top] & subtract);
+    a[top] = a[top] +% top_delta +% @as(u64, @bitCast(carry));
+}
+
+/// (a*xa + b*xb) / 2^62 and (a*ya + b*yb) / 2^62 modulo m, into a and b, for a, b in [0, m).
+fn linearModular(a: []u64, b: []u64, m: []const u64, m_inverse: u64, f: Factors) void {
+    std.debug.assert(a.len == b.len and m.len == a.len);
+    const xa: u64 = @bitCast(f.xa);
+    const xb: u64 = @bitCast(f.xb);
+    const ya: u64 = @bitCast(f.ya);
+    const yb: u64 = @bitCast(f.yb);
+    const fa: u64 = ((a[0] *% xa +% b[0] *% xb) *% m_inverse) & limb_mask;
+    const fb: u64 = ((a[0] *% ya +% b[0] *% yb) *% m_inverse) & limb_mask;
+    var carry_a: i128 = 0;
+    var carry_b: i128 = 0;
+    for (0..a.len) |index| {
+        const aw: i128 = a[index];
+        const bw: i128 = b[index];
+        const mw: i128 = m[index];
+        const za = aw * f.xa + bw * f.xb + mw * fa + carry_a;
+        const zb = aw * f.ya + bw * f.yb + mw * fb + carry_b;
+        if (index > 0) {
+            a[index - 1] = @as(u64, @truncate(@as(u128, @bitCast(za)))) & limb_mask;
+            b[index - 1] = @as(u64, @truncate(@as(u128, @bitCast(zb)))) & limb_mask;
+        }
+        carry_a = za >> limb_bits;
+        carry_b = zb >> limb_bits;
+    }
+    a[a.len - 1] = @truncate(@as(u128, @bitCast(carry_a)));
+    b[b.len - 1] = @truncate(@as(u128, @bitCast(carry_b)));
+    finishModular(a, m);
+    finishModular(b, m);
+}
+
+const Approximation = struct { a: u128, b: u128 };
+
+/// a and b exactly when both fit in two limbs; otherwise their top 63 bits, aligned on the
+/// larger, above their low 62 bits. Without branches on the values.
+fn approximate(a: []const u64, b: []const u64) Approximation {
+    std.debug.assert(a.len == b.len and a.len >= 2);
+    var a_window: u128 = 0;
+    var b_window: u128 = 0;
+    var found: u64 = 0;
+    var top_is_one: u64 = 0;
+    var index = a.len;
+    while (index > 1) {
+        index -= 1;
+        const nonzero = 0 -% @as(u64, @intFromBool((a[index] | b[index]) != 0));
+        const take = ~found & nonzero;
+        const take_wide = (@as(u128, take) << 64) | take;
+        a_window |= take_wide & ((@as(u128, a[index]) << limb_bits) | a[index - 1]);
+        b_window |= take_wide & ((@as(u128, b[index]) << limb_bits) | b[index - 1]);
+        top_is_one |= take & (0 -% @as(u64, @intFromBool(index == 1)));
+        found |= take;
+    }
+    const exact = ~found | top_is_one;
+    const exact_wide = (@as(u128, exact) << 64) | exact;
+    const length: u32 = 128 - @as(u32, @clz(a_window | b_window));
+    const shift: u7 = @intCast((length -% (limb_bits + 1)) & (0 -% @as(u32, @intFromBool(length > limb_bits))));
+    const low_a: u128 = a[0];
+    const low_b: u128 = b[0];
+    const exact_a = (@as(u128, a[1]) << limb_bits) | low_a;
+    const exact_b = (@as(u128, b[1]) << limb_bits) | low_b;
+    const approximate_a = ((a_window >> shift) << limb_bits) | low_a;
+    const approximate_b = ((b_window >> shift) << limb_bits) | low_b;
+    return .{
+        .a = approximate_a ^ (exact_wide & (approximate_a ^ exact_a)),
+        .b = approximate_b ^ (exact_wide & (approximate_b ^ exact_b)),
+    };
+}
+
+/// The update factors of `steps` steps of the binary GCD on the approximations, scaled by
+/// 2^steps: each is at most 2^62 in absolute value.
+fn reductionFactors(approximation: Approximation) Factors {
+    var a = approximation.a;
+    var b = approximation.b;
+    var f0a: i64 = 1;
+    var f0b: i64 = 0;
+    var f1a: i64 = 0;
+    var f1b: i64 = 1;
+    for (0..steps) |_| {
+        const odd: u64 = 0 -% @as(u64, @truncate(a & 1));
+        const below: u64 = @truncate(@as(u128, @bitCast(@as(i128, @bitCast(a -% b)) >> 127)));
+        const swap = odd & below;
+        const swap_wide: u128 = (@as(u128, swap) << 64) | swap;
+        const t = swap_wide & (a ^ b);
+        a ^= t;
+        b ^= t;
+        const sa: i64 = @bitCast(swap & @as(u64, @bitCast(f0a ^ f1a)));
+        const sb: i64 = @bitCast(swap & @as(u64, @bitCast(f0b ^ f1b)));
+        f0a ^= sa;
+        f1a ^= sa;
+        f0b ^= sb;
+        f1b ^= sb;
+        const odd_wide: u128 = (@as(u128, odd) << 64) | odd;
+        a -%= odd_wide & b;
+        f0a -%= @bitCast(odd & @as(u64, @bitCast(f1a)));
+        f0b -%= @bitCast(odd & @as(u64, @bitCast(f1b)));
+        a >>= 1;
+        f1a *%= 2;
+        f1b *%= 2;
+    }
+    return .{ .xa = f0a, .xb = f0b, .ya = f1a, .yb = f1b };
+}
+
+inline fn conditionalNegate(x: i64, negative: u64) i64 {
+    const mask: i64 = @bitCast(negative);
+    return (x ^ mask) - mask;
+}
+
+/// u and v with x*u - y*v = 1, 0 <= u < y and 0 <= v < x, for x and y of `x.len` 31-bit words.
+/// Returns 0xFFFFFFFF on success, 0 when x or y is even or gcd(x, y) != 1.
+pub fn bezout(u: []u32, v: []u32, x: []const u32, y: []const u32) u32 {
+    const len = x.len;
+    std.debug.assert(len >= 1 and len <= words_max);
+    std.debug.assert(y.len == len and u.len == len and v.len == len);
+    const limbs = @max(limbCount(len), 2);
+    var storage: [8][limbs_max + 1]u64 = undefined;
+    const x_limbs = storage[0][0..limbs];
+    const y_limbs = storage[1][0..limbs];
+    const a = storage[2][0..limbs];
+    const b = storage[3][0..limbs];
+    const u_first = storage[4][0..limbs];
+    const u_second = storage[5][0..limbs];
+    const v_first = storage[6][0..limbs];
+    const v_second = storage[7][0..limbs];
+    @memset(x_limbs, 0);
+    @memset(y_limbs, 0);
+    toLimbs(x_limbs[0..limbCount(len)], x);
+    toLimbs(y_limbs[0..limbCount(len)], y);
+    if ((x_limbs[0] & y_limbs[0] & 1) == 0) return 0;
+    @memcpy(a, x_limbs);
+    @memcpy(b, y_limbs);
+    @memset(u_first, 0);
+    u_first[0] = 1;
+    @memcpy(u_second, y_limbs);
+    @memset(v_first, 0);
+    @memcpy(v_second, x_limbs);
+    v_second[0] -= 1;
+    const x_inverse = negInverse(x_limbs[0]);
+    const y_inverse = negInverse(y_limbs[0]);
+    var remaining = 2 * word_bits * len + word_bits;
+    while (true) {
+        var f = reductionFactors(approximate(a, b));
+        const negatives = linearDivide(a, b, f);
+        f.xa = conditionalNegate(f.xa, negatives[0]);
+        f.xb = conditionalNegate(f.xb, negatives[0]);
+        f.ya = conditionalNegate(f.ya, negatives[1]);
+        f.yb = conditionalNegate(f.yb, negatives[1]);
+        linearModular(u_first, u_second, y_limbs, y_inverse, f);
+        linearModular(v_first, v_second, x_limbs, x_inverse, f);
+        if (remaining <= steps) break;
+        remaining -= steps;
+    }
+    var r = b[0] ^ 1;
+    for (b[1..]) |limb| r |= limb;
+    if (r != 0) return 0;
+    toWords(u, u_second[0..limbCount(len)]);
+    toWords(v, v_second[0..limbCount(len)]);
+    return 0xFFFFFFFF;
+}
+
+const zint = @import("zint31.zig");
+
+fn randomOdd(random: std.Random, words: []u32) void {
+    for (words) |*word| word.* = random.int(u32) & word_mask;
+    words[0] |= 1;
+    words[words.len - 1] |= @as(u32, 1) << @intCast(random.uintLessThan(u5, word_bits));
+}
+
+test "62-bit bezout matches the 31-bit one" {
+    var prng = std.Random.DefaultPrng.init(31);
+    const random = prng.random();
+    var x: [words_max]u32 = undefined;
+    var y: [words_max]u32 = undefined;
+    var u: [words_max]u32 = undefined;
+    var v: [words_max]u32 = undefined;
+    var u_reference: [words_max]u32 = undefined;
+    var v_reference: [words_max]u32 = undefined;
+    var tmp: [4 * words_max]u32 = undefined;
+    const lengths = [_]usize{ 1, 2, 3, 4, 5, 8, 13, 27, 53, 104, 207 };
+    var successes: usize = 0;
+    for (lengths) |len| {
+        for (0..if (len > 100) 8 else 40) |round| {
+            randomOdd(random, x[0..len]);
+            randomOdd(random, y[0..len]);
+            if (round % 5 == 1) x[0] &= ~@as(u32, 1);
+            if (round % 7 == 2) @memcpy(y[0..len], x[0..len]);
+            const expected = zint.bezout(u_reference[0..len], v_reference[0..len], x[0..len], y[0..len], tmp[0 .. 4 * len]);
+            const actual = bezout(u[0..len], v[0..len], x[0..len], y[0..len]);
+            try std.testing.expectEqual(expected, actual);
+            if (expected == 0xFFFFFFFF) {
+                try std.testing.expectEqualSlices(u32, u_reference[0..len], u[0..len]);
+                try std.testing.expectEqualSlices(u32, v_reference[0..len], v[0..len]);
+                successes += 1;
+            }
+        }
+    }
+    try std.testing.expect(successes > 100);
+}

@@ -1,4 +1,5 @@
 const std = @import("std");
+const bezout = @import("bezout.zig").bezout;
 const fxp = @import("fxp.zig");
 const mp = @import("mp31.zig");
 const poly = @import("poly.zig");
@@ -12,7 +13,7 @@ const coefficient_limit = 127;
 const small_words = [11]usize{ 1, 1, 2, 3, 4, 8, 14, 27, 53, 104, 207 };
 const large_words = [10]usize{ 1, 2, 3, 6, 11, 21, 40, 78, 155, 308 };
 const min_saved_depth = [11]u32{ 0, 0, 1, 2, 2, 2, 2, 2, 3, 3, 4 };
-const min_logn_subtract_ntt: u32 = 4;
+const min_logn_subtract_ntt: u32 = 5;
 const word_window = [10]usize{ 1, 1, 2, 2, 2, 3, 3, 4, 5, 7 };
 const reduce_bits_by_logn = [11]u32{ 10, 10, 10, 10, 10, 10, 10, 10, 10, 9, 8 };
 const ortho_norm_bound: u64 = 72107278641426;
@@ -77,7 +78,7 @@ fn solveDeepest(logn: u32, f: []const i8, g: []const i8, tmp: []u32) bool {
     const fgp = tmp[2 * slen .. 4 * slen];
     const t1 = tmp[4 * slen ..];
     zint.rebuildCrt(fgp, slen, 1, 2, false, t1);
-    if (zint.bezout(gp_big, fp_big, fgp[0..slen], fgp[slen..], t1) != 0xFFFFFFFF) return false;
+    if (bezout(gp_big, fp_big, fgp[0..slen], fgp[slen..]) != 0xFFFFFFFF) return false;
     return zint.mulSmall(fp_big, q) == 0;
 }
 
