@@ -4,6 +4,9 @@ name: bench
 # harness whose toolchain the runner has, runs them 3 times and keeps the fastest copy of each
 # line; bench/charts draws them. Results and charts are the artifact bench-<machine>. Shared
 # runners are noisy: these numbers compare languages on one runner, not runners with each other.
+# The compare job runs the comparison with other Falcon implementations of docs/COMPARE.md
+# (bench/compare/run, bench/charts --compare); its artifact is compare-<machine>. It fetches
+# third-party code, so it never fails the workflow (continue-on-error).
 # Not a gate: no required check depends on it, and pull requests run it only when they touch the
 # benchmark.
 on:
@@ -97,4 +100,51 @@ jobs:
         with:
           name: bench-${{ matrix.machine }}
           path: ${{ runner.temp }}/bench
+          if-no-files-found: error
+
+  compare:
+    name: compare (${{ matrix.machine }})
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, machine: github-linux-x86_64 }
+          - { os: ubuntu-24.04-arm, machine: github-linux-arm64 }
+          - { os: macos-15, machine: github-macos-arm64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: ${{ env.ZIG_VERSION }}
+          cache-key: compare
+      - name: Fresh local Zig cache
+        run: echo "ZIG_LOCAL_CACHE_DIR=$RUNNER_TEMP/zig-local-cache" >>"$GITHUB_ENV"
+      - name: Rust stable
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Toolchains
+        run: cc --version && cmake --version && git --version
+      - name: bench/compare/run
+        env:
+          MACHINE: ${{ matrix.machine }}
+        run: |
+          python bench/compare/run --strict --copies 3 --machine "$MACHINE" --out "$RUNNER_TEMP/compare/results"
+      - name: bench/charts --compare
+        run: |
+          python bench/charts --compare --results "$RUNNER_TEMP/compare/results" --out "$RUNNER_TEMP/compare/charts" --doc ""
+      - name: Summary
+        run: cat "$RUNNER_TEMP/compare/charts/README.md" >>"$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: compare-${{ matrix.machine }}
+          path: ${{ runner.temp }}/compare
           if-no-files-found: error
