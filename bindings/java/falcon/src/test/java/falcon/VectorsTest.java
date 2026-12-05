@@ -83,6 +83,10 @@ class VectorsTest {
                 KeyPair pair = generate(degree, Integer.parseInt(row[1]));
                 assertEquals(row[2], HEX.formatHex(pair.signingKey().toBytes()));
                 assertEquals(row[3], HEX.formatHex(pair.verifyingKey().toBytes()));
+                KeyPair.Encoded encoded = KeyPair.generateEncoded(degree,
+                        Arrays.copyOf(knownAnswerStream(degree, Integer.parseInt(row[1])), KeyPair.SEED_SIZE));
+                assertEquals(row[2], HEX.formatHex(encoded.signingKey()));
+                assertEquals(row[3], HEX.formatHex(encoded.verifyingKey()));
             }
         }
     }

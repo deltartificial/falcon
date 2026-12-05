@@ -1,4 +1,5 @@
-// The Go harness of docs/BENCH.md: the cgo package of bindings/go.
+// The Go harness of docs/BENCH.md: the cgo package of bindings/go. Key generation returns the
+// encoded keys (GenerateKeyEncoded).
 package main
 
 import (
@@ -145,7 +146,7 @@ func run(c config, degree falcon.Degree) {
 		for range keygenBatch {
 			var keySeed [falcon.SeedSize]byte
 			binary.LittleEndian.PutUint64(keySeed[:], counter)
-			_, _, err := falcon.GenerateKey(degree, keySeed)
+			_, _, err := falcon.GenerateKeyEncoded(degree, keySeed)
 			must(err)
 			counter++
 		}

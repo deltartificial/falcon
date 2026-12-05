@@ -98,7 +98,7 @@ module Falcon
       falcon_verify_batch: [[pointer, size, pointer, -Fiddle::TYPE_INT], status]
     }.each do |name, (arguments, result)|
       function = Fiddle::Function.new(library[name.to_s], arguments, result)
-      define_singleton_method(name) { |*values| function.call(*values) }
+      define_singleton_method(name, &function.method(:call))
     end
 
     def check(status)
@@ -116,6 +116,13 @@ module Falcon
       raise TypeError, "#{name} must be a String, not #{value.class}" unless value.is_a?(String)
 
       value.b
+    end
+
+    # A copy of a String argument, or nil (a NULL pointer) when it is empty.
+    def optional_bytes(value, name)
+      raise TypeError, "#{name} must be a String, not #{value.class}" unless value.is_a?(String)
+
+      value.empty? ? nil : value.b
     end
 
     def logn(degree)
@@ -176,11 +183,12 @@ module Falcon
     # True when the signature is valid. Raises Falcon::Error for a bad argument (context over
     # 255 bytes, unknown hash id, external mu not 64 bytes).
     def verify(signature, message, context: "", hash_id: HashId::RAW)
-      signature = Native.bytes(signature, "signature")
-      message = Native.bytes(message, "message")
-      context = Native.bytes(context, "context")
-      status = Native.falcon_verify_decoded(@decoded, signature, signature.bytesize, context, context.bytesize,
-                                            hash_id, message, message.bytesize)
+      signature = Native.optional_bytes(signature, "signature")
+      message = Native.optional_bytes(message, "message")
+      context = Native.optional_bytes(context, "context")
+      status = Native.falcon_verify_decoded(@decoded, signature, signature ? signature.bytesize : 0,
+                                            context, context ? context.bytesize : 0, hash_id,
+                                            message, message ? message.bytesize : 0)
       return false if status == Status::INVALID_SIGNATURE
 
       Native.check(status)
@@ -200,6 +208,17 @@ module Falcon
 
     # Key pair [signing_key, verifying_key] from a 32-byte seed (SecureRandom when nil).
     def self.generate(seed = nil, degree: 512)
+      encoded, verifying = generate_encoded(seed, degree: degree)
+      begin
+        [new(encoded), VerifyingKey.new(verifying)]
+      ensure
+        encoded.replace("\0" * encoded.bytesize)
+      end
+    end
+
+    # The encoded keys [signing_key, verifying_key] of generate(seed, degree:), not decoded. The
+    # caller wipes the signing key (String#replace) when done with it.
+    def self.generate_encoded(seed = nil, degree: 512)
       logn = Native.logn(degree)
       seed = seed.nil? ? SecureRandom.random_bytes(SEED_SIZE) : Native.bytes(seed, "seed")
       raise ArgumentError, "seed must be #{SEED_SIZE} bytes" unless seed.bytesize == SEED_SIZE
@@ -207,15 +226,15 @@ module Falcon
       signing_size = Falcon.signing_key_size(degree)
       verifying_size = Falcon.verifying_key_size(degree)
       signing = Native.storage(signing_size)
-      verifying = Native.storage(verifying_size)
-      scratch = Native.storage(KEYGEN_SCRATCH_SIZE)
-      Native.check(Native.falcon_keygen(logn, seed, signing, signing_size, verifying, verifying_size,
-                                        scratch, KEYGEN_SCRATCH_SIZE))
-      encoded = signing.to_s(signing_size)
-      signing[0, signing_size] = "\0" * signing_size
-      key = new(encoded)
-      encoded.replace("\0" * signing_size)
-      [key, VerifyingKey.new(verifying.to_s(verifying_size))]
+      verifying = "\0".b * verifying_size
+      scratch = Fiddle::Pointer.malloc(KEYGEN_SCRATCH_SIZE, Fiddle::RUBY_FREE)
+      begin
+        Native.check(Native.falcon_keygen(logn, seed, signing, signing_size, verifying, verifying_size,
+                                          scratch, KEYGEN_SCRATCH_SIZE))
+        [signing.to_s(signing_size), verifying]
+      ensure
+        signing[0, signing_size] = "\0" * signing_size
+      end
     end
 
     def self.wiper(decoded, encoded)
@@ -231,6 +250,7 @@ module Falcon
       @degree = Native.degree_of(@encoded.bytesize, :falcon_signing_key_size)
       raise Error, Status::INVALID_SIGNING_KEY unless @degree
 
+      @signature_size = Falcon.signature_size(@degree)
       @lock = Mutex.new
       @decoded = Native.storage(DECODED_SIGNING_KEY_SIZE)
       ObjectSpace.define_finalizer(self, self.class.send(:wiper, @decoded, @encoded))
@@ -265,24 +285,28 @@ module Falcon
     # Sign the message (raw, pre-hashed or external mu as hash_id says) under the context.
     # randomness: 40 bytes, fresh for each signature; SecureRandom when nil.
     def sign(message, context: "", hash_id: HashId::RAW, randomness: nil)
-      message = Native.bytes(message, "message")
-      context = Native.bytes(context, "context")
+      message = Native.optional_bytes(message, "message")
+      context = Native.optional_bytes(context, "context")
       randomness = randomness.nil? ? SecureRandom.random_bytes(RANDOMNESS_SIZE) : Native.bytes(randomness, "randomness")
       raise ArgumentError, "randomness must be #{RANDOMNESS_SIZE} bytes" unless randomness.bytesize == RANDOMNESS_SIZE
 
-      size = Falcon.signature_size(degree)
-      signature = Native.storage(size)
+      signature = "\0".b * @signature_size
       @lock.synchronize do
-        Native.check(Native.falcon_sign(@decoded, randomness, context, context.bytesize, hash_id,
-                                        message, message.bytesize, signature, size))
+        Native.check(Native.falcon_sign(@decoded, randomness, context, context ? context.bytesize : 0, hash_id,
+                                        message, message ? message.bytesize : 0, signature, @signature_size))
       end
-      signature.to_s(size)
+      signature
     end
   end
 
   # Key pair [signing_key, verifying_key], as SigningKey.generate.
   def self.keygen(seed = nil, degree: 512)
     SigningKey.generate(seed, degree: degree)
+  end
+
+  # Encoded key pair [signing_key, verifying_key], as SigningKey.generate_encoded.
+  def self.keygen_encoded(seed = nil, degree: 512)
+    SigningKey.generate_encoded(seed, degree: degree)
   end
 
   # Decode an encoded verifying key and verify, as VerifyingKey#verify.
@@ -299,31 +323,55 @@ module Falcon
   BATCH_ITEM_LAYOUT = "Q9Lx4"
   private_constant :BATCH_ITEM_LAYOUT
 
+  # Items prepared once for verification: their signatures, contexts and messages copied into one
+  # native buffer and the C array of items built, so that each #verify is one native call. The batch
+  # holds its keys; later changes to the items do not affect it.
+  class Batch
+    attr_reader :size
+
+    def initialize(items)
+      items = items.map { |item| item.is_a?(BatchItem) ? item : BatchItem.new(*item) }
+      @size = items.size
+      @keys = items.map(&:key)
+      @keys.each do |key|
+        raise TypeError, "key must be a Falcon::VerifyingKey, not #{key.class}" unless key.is_a?(VerifyingKey)
+      end
+      fields = items.flat_map do |item|
+        [Native.bytes(item.signature, "signature"), Native.bytes(item.context, "context"),
+         Native.bytes(item.message, "message")]
+      end
+      data = fields.join
+      @arena = Fiddle::Pointer.malloc([data.bytesize, 1].max, Fiddle::RUBY_FREE)
+      @arena[0, data.bytesize] = data unless data.empty?
+      address = @arena.to_i
+      words = []
+      items.each_with_index do |item, index|
+        words.push(0, 0, @keys[index].decoded_address)
+        3.times do |field|
+          length = fields[3 * index + field].bytesize
+          words.push(address, length)
+          address += length
+        end
+        words.push(item.hash_id)
+      end
+      @table = words.pack(BATCH_ITEM_LAYOUT * @size).freeze
+    end
+
+    # For each item, whether item.key.verify would return true (false for any error), verified on
+    # up to `workers` threads (0: one per CPU, capped at 64) with the GVL released.
+    def verify(workers: 0)
+      return [] if @size.zero?
+
+      results = "\0".b * @size
+      Native.check(Native.falcon_verify_batch(@table, @size, results, [workers, 0].max))
+      results.unpack("C*").map { |result| result == 1 }
+    end
+  end
+
   # For each item, whether item.key.verify would return true (false for any error), verified on
   # up to `workers` threads (0: one per CPU, capped at 64) with the GVL released.
+  # Batch.new(items).verify(workers:) is the same; keep the Batch to verify the same items again.
   def self.verify_batch(items, workers: 0)
-    items = items.map { |item| item.is_a?(BatchItem) ? item : BatchItem.new(*item) }
-    return [] if items.empty?
-
-    fields = items.map do |item|
-      [Native.bytes(item.signature, "signature"), Native.bytes(item.context, "context"),
-       Native.bytes(item.message, "message")]
-    end
-    arena = Native.storage([fields.flatten.sum(&:bytesize), 1].max)
-    offset = 0
-    table = items.zip(fields).map do |item, data|
-      pointers = data.map do |bytes|
-        arena[offset, bytes.bytesize] = bytes unless bytes.empty?
-        address = arena.to_i + offset
-        offset += bytes.bytesize
-        [address, bytes.bytesize]
-      end
-      (signature, signature_len), (context, context_len), (message, message_len) = pointers
-      [0, 0, item.key.decoded_address, signature, signature_len, context, context_len, message, message_len,
-       item.hash_id].pack(BATCH_ITEM_LAYOUT)
-    end.join
-    results = Native.storage(items.size)
-    Native.check(Native.falcon_verify_batch(table, items.size, results, [workers, 0].max))
-    results.to_s(items.size).bytes.map { |result| result == 1 }
+    Batch.new(items).verify(workers: workers)
   end
 end

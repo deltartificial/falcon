@@ -1,4 +1,5 @@
-// The Kotlin harness of docs/BENCH.md: the Kotlin extensions of bindings/java/falcon-kotlin.
+// The Kotlin harness of docs/BENCH.md: the Kotlin extensions of bindings/java/falcon-kotlin. Key
+// generation returns the encoded keys (encodedKeyPair); batch verification verifies a Batch prepared once.
 package falconbench
 
 import falcon.Degree
@@ -6,8 +7,10 @@ import falcon.Signature
 import falcon.kotlin.batchItem
 import falcon.kotlin.component1
 import falcon.kotlin.component2
+import falcon.kotlin.encodedKeyPair
 import falcon.kotlin.keyPair
 import falcon.kotlin.sign
+import falcon.kotlin.toBatch
 import falcon.kotlin.verify
 import falcon.kotlin.verifyAll
 import java.nio.ByteBuffer
@@ -88,7 +91,7 @@ private fun Config.run(logn: Int) {
     var counter = 0L
     emit("keygen", logn, KEYGEN_BATCH, 1, sample {
         val start = System.nanoTime()
-        repeat(KEYGEN_BATCH) { keyPair(degree, counterBytes(32, counter++)) }
+        repeat(KEYGEN_BATCH) { encodedKeyPair(degree, counterBytes(32, counter++)) }
         System.nanoTime() - start
     })
 
@@ -112,9 +115,10 @@ private fun Config.run(logn: Int) {
         val message = counterBytes(8, index.toLong())
         batchItem(verifyingKey, signingKey.sign(message, randomness = counterBytes(40, index.toLong())), message)
     }
+    val batch = items.toBatch()
     emit("batch-verify", logn, BATCH_ITEMS, threads, sample {
         val start = System.nanoTime()
-        val results = items.verifyAll(threads)
+        val results = batch.verifyAll(threads)
         val elapsed = System.nanoTime() - start
         if (!results.all { it }) fail("batch-verify")
         elapsed

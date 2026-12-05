@@ -10,7 +10,9 @@ import ctypes
 import os
 import sys
 import threading
+from array import array
 from enum import IntEnum
+from itertools import accumulate
 from pathlib import Path
 from typing import Iterable, NamedTuple, Optional, Union
 
@@ -26,7 +28,9 @@ __all__ = [
     "SigningKey",
     "VerifyingKey",
     "BatchItem",
+    "Batch",
     "keygen",
+    "keygen_encoded",
     "verify",
     "verify_batch",
 ]
@@ -152,7 +156,7 @@ def _load() -> ctypes.CDLL:
         "falcon_verify": ([pointer, size, pointer, size, pointer, size, u32, pointer, size], status),
         "falcon_verifying_key_decode": ([pointer, size, pointer, size], status),
         "falcon_verify_decoded": ([pointer, pointer, size, pointer, size, u32, pointer, size], status),
-        "falcon_verify_batch": ([ctypes.POINTER(_BatchItem), size, pointer, ctypes.c_uint], status),
+        "falcon_verify_batch": ([pointer, size, pointer, ctypes.c_uint], status),
     }
     for name, (arguments, result) in signatures.items():
         function = getattr(library, name)
@@ -192,6 +196,7 @@ class VerifyingKey:
             self._decoded, _DECODED_VERIFYING_KEY_SIZE, self._encoded, len(self._encoded)
         )
         _check(status)
+        self._address = ctypes.addressof(self._decoded)
 
     def __bytes__(self) -> bytes:
         return self._encoded
@@ -293,10 +298,7 @@ class SigningKey:
         return signature.raw
 
 
-def keygen(
-    seed: Optional[Bytes] = None, degree: Union[Degree, int] = Degree.FALCON_512
-) -> tuple[SigningKey, VerifyingKey]:
-    """Key pair from a 32-byte seed (os.urandom when None)."""
+def _generate(seed: Optional[Bytes], degree: Union[Degree, int]) -> tuple[Degree, bytearray, bytes]:
     degree = Degree(degree)
     seed = os.urandom(SEED_SIZE) if seed is None else _bytes(seed, "seed")
     if len(seed) != SEED_SIZE:
@@ -305,22 +307,39 @@ def keygen(
     verifying_key = ctypes.create_string_buffer(degree.verifying_key_size)
     signing_buffer = (ctypes.c_char * len(signing_key)).from_buffer(signing_key)
     scratch = _storage(_KEYGEN_SCRATCH_SIZE)
-    _check(
-        _library.falcon_keygen(
-            degree.logn,
-            seed,
-            signing_buffer,
-            len(signing_key),
-            verifying_key,
-            len(verifying_key),
-            scratch,
-            _KEYGEN_SCRATCH_SIZE,
-        )
+    status = _library.falcon_keygen(
+        degree.logn,
+        seed,
+        signing_buffer,
+        len(signing_key),
+        verifying_key,
+        len(verifying_key),
+        scratch,
+        _KEYGEN_SCRATCH_SIZE,
     )
-    key = SigningKey(signing_key)
     del signing_buffer
-    signing_key[:] = bytes(len(signing_key))
-    return key, VerifyingKey(verifying_key.raw)
+    _check(status)
+    return degree, signing_key, verifying_key.raw
+
+
+def keygen(
+    seed: Optional[Bytes] = None, degree: Union[Degree, int] = Degree.FALCON_512
+) -> tuple[SigningKey, VerifyingKey]:
+    """Key pair from a 32-byte seed (os.urandom when None)."""
+    _, signing_key, verifying_key = _generate(seed, degree)
+    try:
+        return SigningKey(signing_key), VerifyingKey(verifying_key)
+    finally:
+        signing_key[:] = bytes(len(signing_key))
+
+
+def keygen_encoded(
+    seed: Optional[Bytes] = None, degree: Union[Degree, int] = Degree.FALCON_512
+) -> tuple[bytearray, bytes]:
+    """The encoded keys of keygen(seed, degree), without decoding them: (signing key, verifying
+    key). The signing key is a bytearray, which the caller wipes when done with it."""
+    _, signing_key, verifying_key = _generate(seed, degree)
+    return signing_key, verifying_key
 
 
 def verify(
@@ -338,19 +357,84 @@ class BatchItem(NamedTuple):
     hash_id: HashId = HashId.RAW
 
 
+_BYTES_LIKE = (bytes, bytearray, memoryview)
+_ITEM_WORDS = ctypes.sizeof(_BatchItem) // 8
+_PACKED_ITEMS = ctypes.sizeof(ctypes.c_void_p) == 8 and ctypes.sizeof(_BatchItem) == 80
+
+
+def _address(buffer: bytes) -> int:
+    return ctypes.cast(ctypes.c_char_p(buffer), ctypes.c_void_p).value or 0
+
+
+def _joined(fields: tuple, name: str) -> tuple[bytes, list[int], list[int]]:
+    """The fields copied end to end, with the address and length of each."""
+    for field in fields:
+        if not isinstance(field, _BYTES_LIKE):
+            raise TypeError(f"{name} must be bytes-like, not {type(field).__name__}")
+    joined = b"".join(fields)
+    lengths = list(map(len, fields))
+    addresses = list(accumulate(lengths, initial=_address(joined)))
+    addresses.pop()
+    return joined, addresses, lengths
+
+
+class Batch:
+    """Items prepared once for verify_batch: their signatures, messages and contexts copied into
+    three buffers and the C array of items built, so that each verify() is one native call.
+    The batch holds its keys; later changes to the items do not affect it."""
+
+    def __init__(self, items: Iterable[BatchItem]):
+        items = [item if type(item) is BatchItem else BatchItem(*item) for item in items]
+        self._count = len(items)
+        keys, signatures, messages, contexts, hash_ids = zip(*items) if items else ((),) * 5
+        for key in keys:
+            if not isinstance(key, VerifyingKey):
+                raise TypeError(f"key must be a VerifyingKey, not {type(key).__name__}")
+        self._keys = keys
+        signatures, signature_addresses, signature_lengths = _joined(signatures, "signature")
+        messages, message_addresses, message_lengths = _joined(messages, "message")
+        contexts, context_addresses, context_lengths = _joined(contexts, "context")
+        self._buffers = (signatures, messages, contexts)
+        hash_ids = [hash_id & 0xFFFFFFFF for hash_id in map(int, hash_ids)]
+        self._table = (_BatchItem * self._count)()
+        if _PACKED_ITEMS and sys.byteorder == "little":
+            # Columns of 64-bit words; hash_id is the low half of the last word, padding the high.
+            words = memoryview(self._table).cast("B").cast("Q")
+            columns = (
+                [key._address for key in keys],
+                signature_addresses,
+                signature_lengths,
+                context_addresses,
+                context_lengths,
+                message_addresses,
+                message_lengths,
+                hash_ids,
+            )
+            for column, values in enumerate(columns, start=2):
+                words[column::_ITEM_WORDS] = array("Q", values)
+        else:
+            for index, slot in enumerate(self._table):
+                slot.decoded_verifying_key = keys[index]._address
+                slot.signature, slot.signature_len = signature_addresses[index], signature_lengths[index]
+                slot.context, slot.context_len = context_addresses[index], context_lengths[index]
+                slot.message, slot.message_len = message_addresses[index], message_lengths[index]
+                slot.hash_id = hash_ids[index]
+
+    def __len__(self) -> int:
+        return self._count
+
+    def verify(self, workers: int = 0) -> list[bool]:
+        """For each item, whether item.key.verify(...) would return True (False for any error),
+        verified on up to `workers` threads (0: one per CPU, capped at 64) with the GIL released."""
+        if self._count == 0:
+            return []
+        results = (ctypes.c_uint8 * self._count)()
+        _check(_library.falcon_verify_batch(self._table, self._count, results, max(workers, 0)))
+        return [result == 1 for result in bytes(results)]
+
+
 def verify_batch(items: Iterable[BatchItem], workers: int = 0) -> list[bool]:
     """For each item, whether item.key.verify(...) would return True (False for any error),
-    verified on up to `workers` threads (0: one per CPU, capped at 64) with the GIL released."""
-    items = [BatchItem(*item) for item in items]
-    native = (_BatchItem * len(items))()
-    for slot, item in zip(native, items):
-        signature, message = _bytes(item.signature, "signature"), _bytes(item.message, "message")
-        context = _bytes(item.context, "context")
-        slot.decoded_verifying_key = ctypes.addressof(item.key._decoded)
-        slot.signature, slot.signature_len = signature, len(signature)
-        slot.context, slot.context_len = context, len(context)
-        slot.message, slot.message_len = message, len(message)
-        slot.hash_id = int(item.hash_id)
-    results = (ctypes.c_uint8 * len(items))()
-    _check(_library.falcon_verify_batch(native, len(items), results, max(workers, 0)))
-    return [result == 1 for result in results]
+    verified on up to `workers` threads (0: one per CPU, capped at 64) with the GIL released.
+    Batch(items).verify(workers) is the same; keep the Batch to verify the same items again."""
+    return Batch(items).verify(workers)

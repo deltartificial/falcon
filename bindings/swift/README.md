@@ -12,12 +12,16 @@ try verifyingKey.verify(signature, message: Array("message".utf8), context: Arra
 try signingKey.sign(digest, hashID: .sha256, randomness: randomness) // pre-hashed, explicit randomness
 
 let valid = verifyBatch([BatchItem(key: verifyingKey, signature: signature, message: message)], workers: 0) // [true], on every core
+let batch = Batch(items) // prepared once: batch.verify(workers: 0) is one native call, no copy
+let (signingBytes, verifyingBytes) = try SigningKey.generateEncoded(degree: .falcon512, seed: seed) // not decoded
 ```
 
 `SigningKey(bytes)` and `VerifyingKey(bytes)` decode an encoded key (`.bytes` gives it back);
 `verify` returns `false` for a signature that does not verify and throws `FalconError` (one case
 per status) for a bad argument. A `SigningKey` holds 120 KiB, signs one signature at a time and is
-wiped by `clear()` or on deinit. `verifyBatch` copies the inputs into one buffer for the call.
+wiped by `clear()` or on deinit. A `Batch` copies the inputs into one buffer and builds the C array
+of items once; `verifyBatch` builds one for a single call. `generateEncoded` returns the encoded
+keys of `generate` without decoding them.
 
 ## Linking
 

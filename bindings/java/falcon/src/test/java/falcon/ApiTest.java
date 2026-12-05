@@ -99,6 +99,7 @@ class ApiTest {
         assertStatus(Status.INVALID_SIGNING_KEY, () -> new SigningKey(signingKey));
         assertThrows(IllegalArgumentException.class, () -> sk.sign(MESSAGE, EMPTY, HashId.RAW, new byte[39]));
         assertThrows(IllegalArgumentException.class, () -> KeyPair.generate(Degree.FALCON_512, new byte[31]));
+        assertThrows(IllegalArgumentException.class, () -> KeyPair.generateEncoded(Degree.FALCON_512, new byte[31]));
         assertThrows(NullPointerException.class, () -> vk.verify(signature, null));
     }
 
@@ -150,6 +151,12 @@ class ApiTest {
                         "workers " + workers + ", count " + count);
             }
         }
+        Batch batch = new Batch(all);
+        assertEquals(all.size(), batch.size());
+        for (int workers : new int[] {0, 1, 3}) {
+            assertArrayEquals(expected, batch.verify(workers), "prepared, workers " + workers);
+        }
+        assertArrayEquals(new boolean[0], new Batch(List.of()).verify());
     }
 
     static boolean oneByOne(BatchItem item) {

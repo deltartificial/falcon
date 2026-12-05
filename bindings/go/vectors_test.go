@@ -100,6 +100,13 @@ func TestKeygenVectors(t *testing.T) {
 			if hex.EncodeToString(sk.Bytes()) != row[2] || hex.EncodeToString(vk.Bytes()) != row[3] {
 				t.Fatalf("keygen %d %d", d, index)
 			}
+			signingKey, verifyingKey, err := GenerateKeyEncoded(d, [SeedSize]byte(knownAnswerStream(d, index)[:SeedSize]))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if hex.EncodeToString(signingKey) != row[2] || hex.EncodeToString(verifyingKey) != row[3] {
+				t.Fatalf("encoded keygen %d %d", d, index)
+			}
 		}
 	}
 }

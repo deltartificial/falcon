@@ -36,8 +36,11 @@ final class Native {
 
     static native int verifyDecoded(ByteBuffer storage, byte[] signature, byte[] context, int hashId, byte[] message);
 
-    static native int verifyBatch(
-            ByteBuffer[] keys, ByteBuffer data, int[] layout, int[] hashIds, byte[] results, int workers);
+    static native int batchItemSize();
+
+    static native int batchTable(ByteBuffer[] keys, ByteBuffer data, int[] layout, int[] hashIds, ByteBuffer table);
+
+    static native int verifyBatchTable(ByteBuffer table, int count, byte[] results, int workers);
 
     /** Direct memory of at least {@code size} bytes, aligned for the C ABI's storage. */
     static ByteBuffer storage(int size) {

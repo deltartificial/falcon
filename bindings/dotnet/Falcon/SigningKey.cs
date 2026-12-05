@@ -48,6 +48,23 @@ public sealed unsafe class SigningKey : IDisposable
     /// <summary>A key pair from a 32-byte seed, which must come from a cryptographic random source.</summary>
     public static (SigningKey SigningKey, VerifyingKey VerifyingKey) Generate(Degree degree, ReadOnlySpan<byte> seed)
     {
+        var (signingKey, verifyingKey) = GenerateEncoded(degree, seed);
+        try
+        {
+            return (new SigningKey(signingKey), new VerifyingKey(verifyingKey));
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(signingKey);
+        }
+    }
+
+    /// <summary>
+    /// The encoded keys of <see cref="Generate(Degree, ReadOnlySpan{byte})"/>, not decoded. The caller wipes the
+    /// signing key (<see cref="CryptographicOperations.ZeroMemory"/>) when done with it.
+    /// </summary>
+    public static (byte[] SigningKey, byte[] VerifyingKey) GenerateEncoded(Degree degree, ReadOnlySpan<byte> seed)
+    {
         if (seed.Length != SeedSize)
         {
             throw new ArgumentException($"seed must be {SeedSize} bytes", nameof(seed));
@@ -55,21 +72,20 @@ public sealed unsafe class SigningKey : IDisposable
         var signingKey = new byte[degree.SigningKeySize()];
         var verifyingKey = new byte[degree.VerifyingKeySize()];
         using var scratch = new Storage(Native.KeygenScratchSize, secret: false);
-        try
+        int status;
+        fixed (byte* seedPointer = seed)
+        fixed (byte* signingPointer = signingKey)
+        fixed (byte* verifyingPointer = verifyingKey)
         {
-            fixed (byte* seedPointer = seed)
-            fixed (byte* signingPointer = signingKey)
-            fixed (byte* verifyingPointer = verifyingKey)
-            {
-                Native.Check(Native.falcon_keygen(degree.Logn(), seedPointer, signingPointer, (nuint)signingKey.Length,
-                    verifyingPointer, (nuint)verifyingKey.Length, scratch.Pointer, scratch.Size));
-            }
-            return (new SigningKey(signingKey), new VerifyingKey(verifyingKey));
+            status = Native.falcon_keygen(degree.Logn(), seedPointer, signingPointer, (nuint)signingKey.Length,
+                verifyingPointer, (nuint)verifyingKey.Length, scratch.Pointer, scratch.Size);
         }
-        finally
+        if (status != 0)
         {
             CryptographicOperations.ZeroMemory(signingKey);
+            Native.Check(status);
         }
+        return (signingKey, verifyingKey);
     }
 
     /// <summary>A key pair from a seed of <see cref="RandomNumberGenerator"/>.</summary>

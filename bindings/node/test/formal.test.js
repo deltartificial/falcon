@@ -4,20 +4,34 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
-import { FalconError, init, verify } from '../falcon.js';
+import { FalconError, Verifier, init, verify } from '../falcon.js';
 
 await init();
 
 const VECTORS = new URL('../../../vectors/formal/', import.meta.url);
 const field = (text) => (text === '-' ? new Uint8Array(0) : new Uint8Array(Buffer.from(text, 'hex')));
 
-const verdict = (key, signature, context, hashId, message) => {
+const rejection = (check) => {
   try {
-    return verify(key, signature, message, { context, hashId });
+    return check();
   } catch (error) {
     if (error instanceof FalconError) return false;
     throw error;
   }
+};
+
+const verdict = (key, signature, context, hashId, message) => {
+  const result = rejection(() => verify(key, signature, message, { context, hashId }));
+  const decoded = rejection(() => {
+    const verifier = new Verifier(key);
+    try {
+      return verifier.verify(signature, message, { context, hashId });
+    } finally {
+      verifier.free();
+    }
+  });
+  assert.equal(decoded, result);
+  return result;
 };
 
 for (const logn of [9, 10]) {

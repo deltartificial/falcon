@@ -14,12 +14,17 @@ signing_key.sign(digest, hash_id=HashId.SHA256, randomness=r)  # pre-hashed, exp
 
 items = [fndsa.BatchItem(verifying_key, signature, b"message", b"context")]
 fndsa.verify_batch(items, workers=0)  # [True], on every core, GIL released
+batch = fndsa.Batch(items)            # prepared once: batch.verify(workers=0) is one native call
+signing_bytes, verifying_bytes = fndsa.keygen_encoded(seed, degree=512)  # encoded keys, not decoded
 ```
 
 `SigningKey(bytes)` and `VerifyingKey(bytes)` decode an encoded key (`bytes(key)` gives it back);
 `verify` returns `False` for a signature that does not verify and raises `FalconError` (with its
 `status`) for a bad argument. A signing key is wiped by `clear()`, at the end of a `with` block or
-when collected. Calls release the GIL; a signing key signs one signature at a time.
+when collected. Calls release the GIL; a signing key signs one signature at a time. A `Batch`
+copies the signatures, messages and contexts of its items into three buffers and builds the C
+array of items once (`verify_batch` builds a `Batch` for one call); `keygen_encoded` returns the
+encoded keys of `keygen` without decoding them, the signing key as a `bytearray` to wipe.
 
 ## Library
 

@@ -21,7 +21,8 @@ valid := falcon.VerifyBatch(items, 0) // []bool, on every core, as one-by-one Ve
 ```
 
 Keys are decoded once (`NewSigningKey`, `NewVerifyingKey`); a `SigningKey` holds 120 KiB, signs
-one signature at a time and is wiped by `Destroy` or when collected. Errors are `falcon.Error`
+one signature at a time and is wiped by `Destroy` or when collected. `GenerateKeyEncoded` returns
+the encoded keys of `GenerateKey` without decoding them, for keys that are stored rather than used. Errors are `falcon.Error`
 values, one per status code. Batch verification needs no copy: the inputs are pinned for the call.
 
 ## Linking

@@ -1,4 +1,5 @@
-// The .NET harness of docs/BENCH.md: the FnDsa binding of bindings/dotnet (LibraryImport).
+// The .NET harness of docs/BENCH.md: the FnDsa binding of bindings/dotnet (LibraryImport). Key generation
+// returns the encoded keys (GenerateEncoded); batch verification verifies a Batch prepared once.
 using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Globalization;
@@ -50,8 +51,7 @@ foreach (var logn in logns)
         var start = Stopwatch.GetTimestamp();
         for (var i = 0; i < KeygenBatch; i++)
         {
-            var (key, _) = SigningKey.Generate(degree, CounterBytes(32, counter++));
-            key.Dispose();
+            SigningKey.GenerateEncoded(degree, CounterBytes(32, counter++));
         }
         return Nanoseconds(start);
     }));
@@ -87,10 +87,11 @@ foreach (var logn in logns)
         var itemSignature = signingKey.Sign(itemMessage, default, HashId.Raw, CounterBytes(40, i)).ToArray();
         items[i] = new BatchItem(verifyingKey, itemSignature, itemMessage);
     }
+    using var batch = new Batch(items);
     Emit("batch-verify", logn, BatchItems, threads, Sample(() =>
     {
         var start = Stopwatch.GetTimestamp();
-        var results = VerifyingKey.VerifyBatch(items, threads);
+        var results = batch.Verify(threads);
         var elapsed = Nanoseconds(start);
         if (!results.All(valid => valid)) Fail("batch-verify");
         return elapsed;

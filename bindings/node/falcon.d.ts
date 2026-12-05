@@ -63,20 +63,50 @@ export interface SignOptions extends VerifyOptions {
   randomness?: Bytes;
 }
 
+/** An encoded verifying key; each verify decodes it. */
 export declare class VerifyingKey {
   constructor(encoded: Bytes);
   readonly degree: Degree;
   readonly bytes: Uint8Array;
   /** True when valid, false when not; throws FalconError for a bad argument. */
   verify(signature: Bytes, message: Bytes, options?: VerifyOptions): boolean;
+  /** This key decoded once into WebAssembly memory, until the Verifier's free(). */
+  verifier(): Verifier;
 }
 
+/** A verifying key decoded into WebAssembly memory (4 KiB); free() releases it. */
+export declare class Verifier {
+  constructor(encoded: Bytes);
+  readonly degree: Degree;
+  /** As VerifyingKey.verify; throws FalconError (NOT_DECODED) after free(). */
+  verify(signature: Bytes, message: Bytes, options?: VerifyOptions): boolean;
+  free(): void;
+  [Symbol.dispose](): void;
+}
+
+/** An encoded signing key; each signature decodes it and wipes the decoded key. */
 export declare class SigningKey {
   constructor(encoded: Bytes);
   readonly degree: Degree;
   readonly bytes: Uint8Array;
   verifyingKey(): VerifyingKey;
   sign(message: Bytes, options?: SignOptions): Uint8Array;
+  /** This key decoded once into WebAssembly memory, until the Signer's free(). */
+  signer(): Signer;
+}
+
+/**
+ * A signing key decoded into WebAssembly memory (120 KiB), for many signatures; free() wipes and
+ * releases it (as does garbage collection, at some later time, when free() was not called).
+ */
+export declare class Signer {
+  constructor(encoded: Bytes);
+  readonly degree: Degree;
+  verifyingKey(): VerifyingKey;
+  /** As SigningKey.sign; throws FalconError (NOT_DECODED) after free(). */
+  sign(message: Bytes, options?: SignOptions): Uint8Array;
+  free(): void;
+  [Symbol.dispose](): void;
 }
 
 /** Key pair from a 32-byte seed; crypto.getRandomValues when absent. */
@@ -84,6 +114,12 @@ export declare function keygen(
   degree?: Degree,
   seed?: Bytes,
 ): { signingKey: SigningKey; verifyingKey: VerifyingKey };
+
+/** The encoded keys of keygen(degree, seed), not decoded; the caller wipes signingKey. */
+export declare function keygenEncoded(
+  degree?: Degree,
+  seed?: Bytes,
+): { signingKey: Uint8Array; verifyingKey: Uint8Array };
 
 export declare function verify(
   verifyingKey: Bytes,

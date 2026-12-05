@@ -22,6 +22,16 @@ class RoundTripTest < Minitest::Test
     end
   end
 
+  def test_keygen_encoded
+    seed = (0...32).to_a.pack("C*")
+    Falcon::DEGREES.each do |degree|
+      signing_key, verifying_key = Falcon.keygen_encoded(seed, degree: degree)
+      sk, vk = Falcon.keygen(seed, degree: degree)
+      assert_equal [sk.bytes, vk.bytes], [signing_key, verifying_key]
+    end
+    assert_raises(ArgumentError) { Falcon.keygen_encoded("\0" * 31) }
+  end
+
   def test_deterministic
     seed = (0...32).to_a.pack("C*")
     randomness = (0...40).to_a.pack("C*")
@@ -123,5 +133,11 @@ class BatchTest < Minitest::Test
         assert_equal expected.first(count), Falcon.verify_batch(items.first(count), workers: workers), [workers, count]
       end
     end
+    batch = Falcon::Batch.new(items.map(&:to_a))
+    assert_equal items.size, batch.size
+    [0, 1, 3].each { |workers| assert_equal expected, batch.verify(workers: workers) }
+    assert_equal [], Falcon::Batch.new([]).verify
+    assert_raises(TypeError) { Falcon.verify_batch([[items[0].key, :signature, "message"]]) }
+    assert_raises(TypeError) { Falcon.verify_batch([[items[0].key.bytes, items[0].signature, "message"]]) }
   end
 end

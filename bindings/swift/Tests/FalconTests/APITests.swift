@@ -28,6 +28,9 @@ struct RoundTripTests {
         let seed = (0..<32).map(UInt8.init), randomness = (0..<40).map(UInt8.init)
         let first = try SigningKey.generate(seed: seed).0, second = try SigningKey.generate(seed: seed).0
         #expect(first.bytes == second.bytes)
+        let encoded = try SigningKey.generateEncoded(seed: seed)
+        #expect(encoded.signingKey == first.bytes)
+        #expect(try encoded.verifyingKey == first.verifyingKey().bytes)
         #expect(try first.sign(message, randomness: randomness) == second.sign(message, randomness: randomness))
     }
 }
@@ -69,6 +72,7 @@ struct NegativeTests {
         #expect(throws: FalconError.invalidSigningKey) { try SigningKey(bad) }
         #expect(throws: FalconError.invalidArgument) { try signingKey.sign(message, randomness: [UInt8](repeating: 0, count: 39)) }
         #expect(throws: FalconError.invalidArgument) { try SigningKey.generate(seed: [UInt8](repeating: 0, count: 31)) }
+        #expect(throws: FalconError.invalidArgument) { try SigningKey.generateEncoded(seed: [UInt8](repeating: 0, count: 31)) }
     }
 
     @Test func cleared() throws {
@@ -113,5 +117,11 @@ struct BatchTests {
                 #expect(verifyBatch(Array(items.prefix(count)), workers: workers) == Array(expected.prefix(count)), "\(workers) \(count)")
             }
         }
+        let batch = Batch(items)
+        #expect(batch.count == items.count)
+        for workers in [0, 1, 3] {
+            #expect(batch.verify(workers: workers) == expected)
+        }
+        #expect(Batch([]).verify().isEmpty)
     }
 }

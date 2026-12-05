@@ -1,5 +1,6 @@
 package falcon.kotlin
 
+import falcon.Batch
 import falcon.BatchItem
 import falcon.Degree
 import falcon.Falcon
@@ -18,6 +19,14 @@ fun keyPair(degree: Degree = Degree.FALCON_512, seed: ByteArray? = null): KeyPai
 operator fun KeyPair.component1(): SigningKey = signingKey()
 
 operator fun KeyPair.component2(): VerifyingKey = verifyingKey()
+
+/** The encoded keys of [keyPair], not decoded; the caller wipes the signing key when done with it. */
+fun encodedKeyPair(degree: Degree = Degree.FALCON_512, seed: ByteArray): KeyPair.Encoded =
+    KeyPair.generateEncoded(degree, seed)
+
+operator fun KeyPair.Encoded.component1(): ByteArray = signingKey()
+
+operator fun KeyPair.Encoded.component2(): ByteArray = verifyingKey()
 
 /** Signs [message] under [context]; [randomness] (40 bytes) is fresh from `SecureRandom` when null. */
 fun SigningKey.sign(
@@ -44,3 +53,9 @@ fun batchItem(
 
 /** For each item, whether it verifies, on up to [workers] threads (0: one per CPU). */
 fun List<BatchItem>.verifyAll(workers: Int = 0): List<Boolean> = Falcon.verifyBatch(this, workers).toList()
+
+/** The items prepared once, for verifying them again with [Batch.verifyAll]. */
+fun List<BatchItem>.toBatch(): Batch = Batch(this)
+
+/** For each item, whether it verifies, on up to [workers] threads (0: one per CPU). */
+fun Batch.verifyAll(workers: Int = 0): List<Boolean> = verify(workers).toList()

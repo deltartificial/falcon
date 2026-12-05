@@ -1,5 +1,3 @@
-using System.Buffers;
-
 namespace Falcon;
 
 /// <summary>A decoded verifying key. Verification is thread-safe.</summary>
@@ -53,53 +51,13 @@ public sealed unsafe class VerifyingKey : IEquatable<VerifyingKey>
 
     /// <summary>
     /// For each item, whether <c>item.Key.Verify(...)</c> would return true (false for any error), verified
-    /// on up to <paramref name="workers"/> threads (0: one per CPU, capped at 64).
+    /// on up to <paramref name="workers"/> threads (0: one per CPU, capped at 64). The same as
+    /// <c>new Batch(items).Verify(workers)</c>; keep the <see cref="Batch"/> to verify the items again.
     /// </summary>
     public static bool[] VerifyBatch(IReadOnlyList<BatchItem> items, int workers = 0)
     {
-        ArgumentNullException.ThrowIfNull(items);
-        var native = new Native.BatchItem[items.Count];
-        var results = new byte[items.Count];
-        var pins = new List<MemoryHandle>(items.Count * 3);
-        try
-        {
-            for (var index = 0; index < items.Count; index += 1)
-            {
-                var item = items[index];
-                var signature = item.Signature.Pin();
-                pins.Add(signature);
-                var message = item.Message.Pin();
-                pins.Add(message);
-                var context = item.Context.Pin();
-                pins.Add(context);
-                native[index] = new Native.BatchItem
-                {
-                    DecodedVerifyingKey = item.Key.Decoded.Pointer,
-                    Signature = (byte*)signature.Pointer,
-                    SignatureLength = (nuint)item.Signature.Length,
-                    Message = (byte*)message.Pointer,
-                    MessageLength = (nuint)item.Message.Length,
-                    Context = (byte*)context.Pointer,
-                    ContextLength = (nuint)item.Context.Length,
-                    HashId = (uint)item.HashId,
-                };
-            }
-            fixed (Native.BatchItem* nativePointer = native)
-            fixed (byte* resultsPointer = results)
-            {
-                Native.Check(Native.falcon_verify_batch(nativePointer, (nuint)native.Length, resultsPointer,
-                    (uint)Math.Max(workers, 0)));
-            }
-        }
-        finally
-        {
-            foreach (var pin in pins)
-            {
-                pin.Dispose();
-            }
-            GC.KeepAlive(items);
-        }
-        return Array.ConvertAll(results, result => result == 1);
+        using var batch = new Batch(items);
+        return batch.Verify(workers);
     }
 
     /// <inheritdoc/>
