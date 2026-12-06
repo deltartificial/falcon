@@ -1,0 +1,164 @@
+# Performance work: where it stands, what is left
+
+Handoff notes for whoever continues the optimization series (#42 onward). Read AGENTS.md first:
+its rules hold here, and the ones below come on top.
+
+## The request
+
+The owner's instructions, as given (French, dictated):
+
+> Fais les 4 points tout seul comme un grand et tu fais 4 PR pour ça du coup. Voilà. Et à la fin,
+> tu pourras merge. Tu t'en fais une, tu la merges sur main, t'en fais une, tu la merges sur main,
+> etc. Le but toujours. Et pour finir, attends, la cinquième PR, ça serait Apple M4 Pro,
+> ReleaseFast — Key pair / Sign / Verify — Falcon-512 1.6 ms / 102 µs / 6.2 µs — Falcon-1024
+> 8.1 ms / 203 µs / 12 µs. De faire baisser ces chiffres. Voilà, tu les fais baisser. Sachant que
+> là, on est sur une autre machine, on est sur un M1 Max 64 Go. Donc il faudrait refaire les
+> benchmarks. […] Tu les notes dans le README sur M1 Max, 64 Go de RAM. […] Le but de la
+> cinquième PR, ça sera, en étant toujours parfaitement bit identique à la référence vecteur, de
+> descendre, c'est-à-dire de faire des keypairs plus rapides, des signes plus rapides et des
+> verifies plus rapides. Et d'aller optimiser comme ça, bit par bit, tout en étant toujours bit
+> identique, pour descendre, descendre, descendre […]. Le but, c'est d'être deux, trois, cinq, dix
+> fois plus rapide.
+
+In short: make keygen, sign and verify faster on the Apple M1 Max (64 GB), one PR at a time,
+each merged into main once its CI is green, with output always byte-identical to `vectors/`.
+
+## Rules followed so far
+
+- Byte-identical output, always. Every change is exact: same keys, same signatures, same
+  rejections. A change that is only "almost always" the same is refused (see the rejected
+  orthonormality prefilter below).
+- No AI attribution anywhere: no `Co-Authored-By` trailer, no "Generated with" line in PR
+  bodies. Check before every push: `git log --format=%B origin/main..HEAD | grep -ci claude`
+  must print 0.
+- `FALCON_CARGO_OFFLINE=0 scripts/check` before every PR. For changes to keygen or verify, also
+  `scripts/cbmc abi` (needs Zig 0.15.2 first in PATH and Homebrew bash: `/opt/homebrew/bin/bash
+  scripts/cbmc abi`).
+- Commit messages: `type(scope): summary`, then why, then before/after numbers with the CPU
+  (min of 6 interleaved runs, see Measuring).
+- Merge with `gh pr merge N --squash --delete-branch` once every check passes.
+- Signing must stay constant-time as dudect sees it. Keygen is not constant-time (it retries and
+  branches on secret data), but Bezout was kept free of data-dependent branches and lengths.
+- Inline asm (SQDMULH, SHSUB, empty barriers) is aarch64-only, with the portable form kept for
+  every other target; CBMC checks the C emitted for a non-aarch64 target.
+
+## Where it stands (Apple M1 Max, ReleaseFast, one thread)
+
+| µs, median | Keygen 512 | Sign 512 | Verify 512 | Keygen 1024 | Sign 1024 | Verify 1024 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Before #42 (README of #41) | 1,106 | 118 | 4.8 | 5,584 | 235 | 9.3 |
+| Main after #60 | ~660 | ~115 | ~4.6 | ~2,620 | ~231 | ~9.0 |
+| This PR | | ~112 | | | ~226 | |
+| Owner's M4 Pro figures | 1,600 | 102 | 6.2 | 8,100 | 203 | 12 |
+| fn-dsa 0.4.0 (reference) | 3,135 | 154 | 17.1 | 16,471 | 305 | 33.5 |
+
+The README and docs/COMPARE.md were last updated in #58 (main at 6101e65); #59, #60 and this
+PR came after.
+
+## What was merged (#42 to #60)
+
+| PR | Op | Change |
+| --- | --- | --- |
+| #42 | sign | split, merge and LDL of the sampling tree on pairs of lanes |
+| #43 | verify | s2 decoded between the blocks of hashToPoint |
+| #44 | keygen | convolution subtraction on all coefficients at once (products, then carries) |
+| #45 | keygen | Bezout's v from u by an exact (Hensel) division |
+| #46 | keygen | CRT rebuild on lanes at the deepest level, shorter chains |
+| #47 | both | fixed-point product in general registers (mul/smulh/extr), three sampler attempts per round |
+| #48 | keygen | unreduced F from integer products at degrees up to 8 |
+| #49 | keygen | f and g kept as integers at the deep levels |
+| #50 | keygen | Bezout: a and b in one loop, signed 64x64 products; last FFT stages unrolled |
+| #51 | keygen | integer products as NEON dot products (b reversed, column sums) |
+| #52 | keygen | Bezout passes over the limbs still needed (public schedule, zero check) |
+| #53 | keygen | bigToFixed reads its three words directly instead of masking every word |
+| #54 | keygen | f and g sampled a block of 8 lanes at a time |
+| #55 | verify | mod-q NTT Montgomery products with SQDMULH (16-bit lanes) |
+| #56 | keygen | 31-bit Montgomery lanes with SQDMULH + SHSUB (bounds asserted) |
+| #57 | keygen | h = g / f with the inversion chain on 16 lanes |
+| #58 | docs | README and COMPARE re-measured |
+| #59 | keygen | Bezout: carry added after the sum of products (empty asm barrier) |
+| #60 | sign | threshold estimate: exp(-r) * (ccs * scale), one product off the chain |
+| this | sign | integer parts in the FP domain (frintz/frintm) instead of a trip through GPRs |
+
+## Tried and rejected (do not redo without a new idea)
+
+- Keccak: rounds computed ahead between sampler calls (+3 to +10 %, no idle slots); fully
+  unrolled scalar Keccak (206 ns vs 180 ns for NEON SHA3 per permutation); more decode steps per
+  hashToPoint block (no effect, the decoder is a serial chain).
+- hashToPoint residues and rejections on lanes: slower; the scalar loop already runs beside the
+  next permutation.
+- Sampler: branch-free choice of the first accepted attempt (+4 %); 4 attempts per round
+  (worse); gaussian0 fast path on the high limb alone (neutral).
+- Mod-q Montgomery in plain Zig signed arithmetic (without SQDMULH): slower.
+- Integer dot products on 8 lanes: slower than 4.
+- Bezout: two-pass linearModular (products, then carries): slower than one pass; select-based
+  reductionFactors (+ pinned differences): within noise; cheaper constant-time `approximate`:
+  faster in isolation, nothing in keygen.
+- Convolution at degree 64, NTT subtraction from degree 32, two-pass carries at widths 8/16,
+  direct-path threshold 16 or 32, one-bit-carry mulSmall: no gain or worse.
+- Orthonormality check prefiltered in f64: refused, because there is no proven error bound
+  against the fixed-point computation of the reference, so a decision could differ.
+- Reordering candidate checks in keygen: already cheapest first; g is drawn only when f is
+  invertible, so the order of draws cannot change.
+
+## What is left, by expected value
+
+Profiles are of Falcon-1024 (`sample` on a harness with `noinline` copies of the functions of
+interest).
+
+Keygen (~2.6 ms; Bezout ~22 %, the depth-9 degree-2 convolution ~11 %, fixed-point FFT ~15 %,
+NTTs ~13 %, Keccak ~7 %, CRT ~4 %):
+
+1. Bezout (deepest level, ~2.6 calls per key, ~220 µs each for 207-word operands). Per pass:
+   linearModular ~430 ns (13 cycles per limb, though 2 umulh per cycle would allow ~6:
+   the bottleneck is not understood yet; try hand-written asm), linearDivide ~300 ns,
+   reductionFactors ~200 ns (62 dependent steps on 128-bit approximations, ~11 cycles each),
+   approximate ~160 ns. Ideas: asm for linearModular; reductionFactors with flag-driven
+   `csel` on both differences in asm; a subquadratic product of pass matrices
+   (larger change).
+2. Degree-2 convolution in reduceF at depth 9: pass 1 on 2-lane vectors, pass 2 two serial carry
+   chains. Ideas: carry-lookahead for pass 2; fusing with the following shrinkLength scan.
+3. Fixed-point FFT (Q32.32, ~6.2 cycles per butterfly, close to the multiply throughput); checkOrthoNorm
+   runs ~15 times per key (4 FFTs of 1024 each). The first layers of fromSmall have integer
+   inputs, where the product needs no rounding, so cheaper multiplies may apply there.
+4. NTT of the 31-bit primes: now SQDMULH; small stages and the twiddle loads remain.
+5. Keccak in keygen (sampleF): bound by the permutation (see sign).
+
+Sign (~226 µs with this PR; sampler `next` ~41 %, Keccak ~22 %, FFT split/merge ~25 %):
+
+1. The sampler is latency-bound on its floating-point chain (z -> d -> x -> reduce ->
+   exp polynomial -> estimate -> compare). Look for more exact rewrites that shorten it, like
+   #60 and this PR: anything that keeps every double used by the exact path identical.
+2. Keccak: ~180 ns (about 24 cycles per round) per permutation with NEON SHA3, at ~75 SHA3
+   instructions per round on 4 pipes (bound ~17-19), with some spills of the 25 lanes.
+   A hand-scheduled asm permutation might gain 15-25 %. It helps sign, verify and keygen.
+3. Split and merge of the sampling tree at small degrees: call and copy overheads (512 leaves).
+   Fusing the bottom levels (degree 4 and 8) into straight-line code is worth a try.
+4. A precomputed LDL tree in SigningKey would remove the LDL work from every signature. It changes
+   the API and memory footprint, so it needs the owner's decision first.
+
+Verify (~9 µs; Keccak ~33 %, NTT ~25 %, decoder ~21 %): mostly bound by the serial Keccak
+chain; the NTT could use lazy reduction in signed 16-bit lanes (same final values).
+
+## Measuring
+
+- `zig build bench -Doptimize=ReleaseFast` for the README table.
+- A/B comparisons: build the same small harness against two source trees (main in a worktree,
+  `git worktree add ../wt-main origin/main`), then alternate runs and keep the minimum per side,
+  6 rounds or more:
+
+  ```sh
+  # ab.sh DIR_A DIR_B MODE LOGN ROUNDS: interleaved runs, min per side
+  for i in $(seq ${5:-5}); do
+    ./bin-a $3 $4 1 | sed 's/^/A /'
+    ./bin-b $3 $4 1 | sed 's/^/B /'
+  done | sort | awk '{k=$1; v=$4; if(!(k in m)||v<m[k])m[k]=v} END{for(k in m)print k, m[k]}'
+  ```
+
+  The harness is a `main` taking (keygen|sign|verify, logn, seconds) that prints
+  `"<mode> <logn>: <µs> us"`, built with `zig build-exe -OReleaseFast -fno-strip --dep falcon
+  -Mroot=harness.zig -Mfalcon=<tree>/src/root.zig` (plus the `fault_options` module that
+  build.zig passes, with `enabled = false`).
+- Profiling: run the harness for a few seconds under `sample <pid> 5 -file out.txt`, on a copy
+  of the tree where the functions of interest are marked `noinline`.
+- Differences below about 0.5 % are noise on this machine.

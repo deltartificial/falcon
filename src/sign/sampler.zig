@@ -114,10 +114,25 @@ inline fn gaussian0(bytes: *const [gaussian_bytes]u8) struct { z0: i32, bit: i32
 const Reduced = struct { r: f64, shift: u6 };
 
 inline fn reduce(x: f64) Reduced {
+    const y = x * inverse_log2;
+    // Below 2^63 in magnitude, the integer part as a double is fromInt(trunc(y)) exactly, without
+    // the trip through an integer register; beyond, or for NaN, the saturating conversion.
+    if (!(@abs(y) < flr.two_pow_63)) return reduceSaturated(x);
+    const r = x - @trunc(y) * log2;
+    return .{ .r = r, .shift = shiftOf(flr.trunc(y)) };
+}
+
+noinline fn reduceSaturated(x: f64) Reduced {
+    @branchHint(.unlikely);
     const s = flr.trunc(x * inverse_log2);
     const r = x - flr.fromInt(s) * log2;
+    return .{ .r = r, .shift = shiftOf(s) };
+}
+
+/// min(s, 63) for s >= 0, from its low 32 bits.
+inline fn shiftOf(s: i64) u6 {
     const sw: u32 = @truncate(@as(u64, @bitCast(s)));
-    return .{ .r = r, .shift = @intCast((sw | ((63 -% sw) >> 16)) & 63) };
+    return @intCast((sw | ((63 -% sw) >> 16)) & 63);
 }
 
 /// Threshold for a Bernoulli bit of probability ccs*exp(-x), x >= 0: the bit is set when the
@@ -222,7 +237,8 @@ pub const Sampler = struct {
     /// Integer sample from a discrete Gaussian of centre mu and inverse deviation isigma.
     pub fn next(self: *Sampler, mu: f64, isigma: f64) i32 {
         const s = flr.floor(mu);
-        const r = mu - flr.fromInt(s);
+        // fromInt(floor(mu)) is @floor(mu) below 2^63 in magnitude.
+        const r = if (@abs(mu) < flr.two_pow_63) mu - @floor(mu) else mu - flr.fromInt(s);
         const dss = (isigma * isigma) * 0.5;
         const ccs = isigma * sigma_min[self.logn];
         var round: u32 = 0;
