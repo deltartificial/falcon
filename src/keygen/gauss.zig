@@ -21,6 +21,23 @@ fn sampleOne(rng: *Prng, table: []const u16) u32 {
     return a -% ((a << 1) & (0 -% (u & 1)));
 }
 
+/// Samples drawn together from consecutive 16-bit words of the stream.
+const sample_lanes = 8;
+const SampleLanes = @Vector(sample_lanes, u32);
+
+/// sampleOne on the next `sample_lanes` 16-bit words, left unread.
+fn peekSamples(rng: *Prng, table: []const u16) SampleLanes {
+    rng.reserve(2 * sample_lanes);
+    const words: @Vector(sample_lanes, u16) = @bitCast(rng.peek(2 * sample_lanes).*);
+    const u: SampleLanes = std.mem.littleToNative(@Vector(sample_lanes, u16), words);
+    const v = u >> @splat(1);
+    const high: SampleLanes = @splat(0xFFFF0000);
+    var a: SampleLanes = @splat(0);
+    for (table) |entry| a -%= (v -% @as(SampleLanes, @splat(entry))) & high;
+    const odd = @as(SampleLanes, @splat(0)) -% (u & @as(SampleLanes, @splat(1)));
+    return a -% ((a << @splat(1)) & odd);
+}
+
 pub fn sampleF(logn: u32, rng: *Prng, f: []i8) void {
     std.debug.assert(logn >= 1 and logn <= 10);
     const n = @as(usize, 1) << @intCast(logn);
@@ -29,6 +46,26 @@ pub fn sampleF(logn: u32, rng: *Prng, f: []i8) void {
     const repeat: usize = if (logn == 10) 1 else @as(usize, 1) << @intCast(9 - logn);
     var parity: u32 = 0;
     var i: usize = 0;
+    // One word per attempt: samples drawn in lanes, then accepted in stream order.
+    while (repeat == 1 and i < n) {
+        const samples = peekSamples(rng, table);
+        var used: usize = 0;
+        for (0..sample_lanes) |lane| {
+            if (i == n) break;
+            used += 1;
+            const value = @as(i32, @bitCast(samples[lane])) >> 16;
+            if (value < -coefficient_limit or value > coefficient_limit) continue;
+            const bits: u32 = @bitCast(value);
+            if (i == n - 1) {
+                if ((parity ^ bits) & 1 != 1) continue;
+            } else {
+                parity ^= bits;
+            }
+            f[i] = @intCast(value);
+            i += 1;
+        }
+        rng.skip(2 * used);
+    }
     while (i < n) {
         var aa: u32 = 0;
         for (0..repeat) |_| aa +%= sampleOne(rng, table);
