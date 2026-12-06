@@ -67,6 +67,8 @@ allocates and has no randomness source.
   (`FALCON_KEYGEN_SCRATCH_SIZE`) is at least that size and aligned to `FALCON_STORAGE_ALIGNMENT`
   (8; `malloc` is enough). A decoded key holds no pointer and may be copied byte for byte.
 - A pointer may be NULL only with a length of 0.
+- Output buffers must not overlap any other buffer of the same call: `falcon_sign` writes rejected
+  attempts into the signature before the final one, and zeroes it on error.
 - The key generation scratch holds the secret key while it runs and is wiped before returning. A
   decoded signing key is secret: wipe it with `falcon_signing_key_clear`. A failed decode wipes it.
 
@@ -101,6 +103,13 @@ may run on any number of threads at once, sharing a decoded verifying key.
 it is reentrant and may run on several threads at once over shared items and decoded keys, with
 distinct `results`. Items and everything they point to must not change during the call. A failed
 internal assertion in a worker aborts the process, as it would on the calling thread.
+
+## Floating point
+
+Signing and key generation compute in `double` and assume the default floating-point environment:
+round to nearest even, with denormals neither flushed to zero nor treated as zero. A process that
+changes the rounding mode or enables flush-to-zero (`MXCSR` on x86_64, `FPCR` on aarch64) must
+restore the default around these calls. Verification uses integers only.
 
 ## Hardening
 

@@ -25,6 +25,7 @@ pub const Scratch = struct {
     tmp_fxr: [5 * n_max / 2]fxp.Fxr,
 };
 
+/// Write a key pair from `seed`. `scratch` is overwritten with zeros before returning.
 pub fn generate(
     logn: u32,
     seed: *const [params.seed_size]u8,
@@ -36,6 +37,7 @@ pub fn generate(
     std.debug.assert(signing_key.len == params.signingKeySize(logn));
     std.debug.assert(verifying_key.len == params.verifyingKeySize(logn));
     const n = params.degree(logn);
+    defer std.crypto.secureZero(u8, std.mem.asBytes(scratch));
     generateFromSeed(logn, seed, scratch);
     const f = scratch.f[0..n];
     const g = scratch.g[0..n];
@@ -59,6 +61,7 @@ pub fn generateFromSeed(logn: u32, seed: []const u8, scratch: *Scratch) void {
     const f = scratch.f[0..n];
     const g = scratch.g[0..n];
     var rng = Prng.init(seed);
+    defer std.crypto.secureZero(u8, std.mem.asBytes(&rng));
     while (true) {
         gauss.sampleF(logn, &rng, f);
         if (!mq.smallIsInvertible(logn, f, scratch.t16[0..n])) continue;

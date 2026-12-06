@@ -66,11 +66,17 @@ pub const SigningKey = struct {
         const logn: u32 = bytes[0] & 0x0F;
         if (logn < params.logn_min or logn > params.logn_max) return error.InvalidSigningKey;
         if (bytes.len != params.signingKeySize(logn)) return error.InvalidSigningKey;
+        errdefer self.clear();
         self.logn = logn;
         try self.decodeSmallPolynomials(bytes);
         try self.recomputePublicParts();
         try self.decodePublicKey();
         self.computeBasis();
+    }
+
+    /// Overwrite the key, its basis and its scratch space with zeros.
+    pub fn clear(self: *SigningKey) void {
+        std.crypto.secureZero(u8, std.mem.asBytes(self));
     }
 
     fn decodeSmallPolynomials(self: *SigningKey, bytes: []const u8) Error!void {
@@ -197,7 +203,9 @@ pub const SigningKey = struct {
             hash.computeMu(&self.hashed_verifying_key, context, id, message, &mu);
         }
         var seed: [randomness_size]u8 = undefined;
+        defer std.crypto.secureZero(u8, &seed);
         var shake = Shake256.init(.{});
+        defer std.crypto.secureZero(u8, std.mem.asBytes(&shake));
         shake.update(&self.hashed_signing_key);
         shake.update(&mu);
         shake.update(randomness);
@@ -218,12 +226,14 @@ pub const SigningKey = struct {
         const n = params.degree(self.logn);
         std.debug.assert(signature.len == params.signatureSize(self.logn));
         var sampler_seed: [randomness_size + 1]u8 = undefined;
+        defer std.crypto.secureZero(u8, &sampler_seed);
         @memcpy(sampler_seed[0..randomness_size], seed);
         if (fault.enabled) fault.inject(.basis, std.mem.sliceAsBytes(self.basis[0 .. 4 * n]));
         var counter: u8 = 0;
         while (counter < attempts_max) : (counter += 1) {
             sampler_seed[randomness_size] = counter;
             var sampler = Sampler.init(self.logn, &sampler_seed);
+            defer std.crypto.secureZero(u8, std.mem.asBytes(&sampler));
             var nonce: [params.nonce_size]u8 = undefined;
             sampler.nextBytes(&nonce);
             const hashed = self.scratch_u16[0..n];
@@ -391,8 +401,14 @@ pub const ExpandedSigningKey = struct {
 
     /// Decode an encoded signing key in place and build its tree.
     pub fn init(self: *ExpandedSigningKey, bytes: []const u8) Error!void {
+        errdefer self.clear();
         try self.key.init(bytes);
         self.key.computeTree(self.tree[0..sampler_module.treeSize(self.key.logn)]);
+    }
+
+    /// Overwrite the key and its tree with zeros.
+    pub fn clear(self: *ExpandedSigningKey) void {
+        std.crypto.secureZero(u8, std.mem.asBytes(self));
     }
 
     /// `SigningKey.sign`, with the same arguments, errors and signatures.
@@ -496,4 +512,16 @@ test "a signing key whose hashed verifying key does not match is rejected" {
     var pair = testKeyPair();
     pair.signing_key[pair.signing_key.len - 1] ^= 1;
     try std.testing.expectError(error.InvalidSigningKey, test_key.init(&pair.signing_key));
+}
+
+test "clear zeroes the key, and a failed init leaves it zeroed" {
+    const pair = testKeyPair();
+    try test_key.init(&pair.signing_key);
+    test_key.clear();
+    try std.testing.expect(std.mem.allEqual(u8, std.mem.asBytes(&test_key), 0));
+    var broken = pair.signing_key;
+    broken[broken.len - 1] ^= 1;
+    try test_key.init(&pair.signing_key);
+    try std.testing.expectError(error.InvalidSigningKey, test_key.init(&broken));
+    try std.testing.expect(std.mem.allEqual(u8, std.mem.asBytes(&test_key), 0));
 }

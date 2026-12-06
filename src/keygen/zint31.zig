@@ -550,6 +550,7 @@ inline fn conditionalNegate(x: i64, neg: u32) i64 {
     return x - ((x + x) & mask);
 }
 
+/// The reference's binary GCD, kept to check `bezout.zig` against in tests.
 pub fn bezout(u: []u32, v: []u32, x: []const u32, y: []const u32, tmp: []u32) u32 {
     const len = x.len;
     if (len == 0) return 0;

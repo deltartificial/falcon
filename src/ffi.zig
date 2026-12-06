@@ -131,7 +131,6 @@ export fn falcon_keygen(
     if (verifying_key.len != falcon.verifyingKeySize(logn)) return status_buffer_length;
     const scratch: *falcon.KeygenScratch = @ptrCast(@alignCast(scratch_storage));
     falcon.generate(logn, seed_bytes, signing_key, verifying_key, scratch);
-    std.crypto.secureZero(u8, std.mem.asBytes(scratch));
     return status_ok;
 }
 
