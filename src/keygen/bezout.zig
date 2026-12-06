@@ -72,8 +72,8 @@ fn linearDivide(a: []u64, b: []u64, f: Factors) [2]u64 {
     for (a, b, 0..) |aw, bw, index| {
         const sa: i128 = @as(i64, @bitCast(aw));
         const sb: i128 = @as(i64, @bitCast(bw));
-        const za = sa * f.xa + sb * f.xb + carry_a;
-        const zb = sa * f.ya + sb * f.yb + carry_b;
+        const za = settled(sa * f.xa + sb * f.xb) + carry_a;
+        const zb = settled(sa * f.ya + sb * f.yb) + carry_b;
         if (index > 0) {
             a[index - 1] = @as(u64, @truncate(@as(u128, @bitCast(za)))) & limb_mask;
             b[index - 1] = @as(u64, @truncate(@as(u128, @bitCast(zb)))) & limb_mask;
@@ -135,8 +135,8 @@ fn linearModular(a: []u64, b: []u64, m: []const u64, m_inverse: u64, f: Factors)
         const aw: i128 = @as(i64, @bitCast(a[index]));
         const bw: i128 = @as(i64, @bitCast(b[index]));
         const mw: i128 = @as(i64, @bitCast(m[index]));
-        const za = aw * f.xa + bw * f.xb + mw * @as(i64, @bitCast(fa)) + carry_a;
-        const zb = aw * f.ya + bw * f.yb + mw * @as(i64, @bitCast(fb)) + carry_b;
+        const za = settled(aw * f.xa + bw * f.xb + mw * @as(i64, @bitCast(fa))) + carry_a;
+        const zb = settled(aw * f.ya + bw * f.yb + mw * @as(i64, @bitCast(fb))) + carry_b;
         if (index > 0) {
             const low_a = @as(u64, @truncate(@as(u128, @bitCast(za)))) & limb_mask;
             const low_b = @as(u64, @truncate(@as(u128, @bitCast(zb)))) & limb_mask;
@@ -151,6 +151,22 @@ fn linearModular(a: []u64, b: []u64, m: []const u64, m_inverse: u64, f: Factors)
     a[a.len - 1] = @truncate(@as(u128, @bitCast(carry_a)));
     b[b.len - 1] = @truncate(@as(u128, @bitCast(carry_b)));
     finishModular(a, b, m, borrow_a, borrow_b);
+}
+
+/// x, as computed: LLVM would otherwise add the carry to the first product, which puts every
+/// 128-bit addition of the sum between one limb's carry and the next.
+inline fn settled(x: i128) i128 {
+    if (comptime @import("builtin").cpu.arch != .aarch64) return x;
+    const bits: u128 = @bitCast(x);
+    const low = asm (""
+        : [r] "=r" (-> u64),
+        : [x] "0" (@as(u64, @truncate(bits))),
+    );
+    const high = asm (""
+        : [r] "=r" (-> u64),
+        : [x] "0" (@as(u64, @truncate(bits >> 64))),
+    );
+    return @bitCast((@as(u128, high) << 64) | low);
 }
 
 const Approximation = struct { a: u128, b: u128 };
