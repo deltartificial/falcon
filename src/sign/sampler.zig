@@ -161,7 +161,9 @@ inline fn expNegative(r: f64) f64 {
 inline fn thresholdTopByte(reduced: Reduced, ccs: f64) ?u64 {
     if (!(reduced.r >= 0 and reduced.r < log2)) return null;
     const scale: f64 = @bitCast(@as(u64, 1023 + 8 - @as(u64, reduced.shift)) << 52);
-    const estimate = (ccs * expNegative(reduced.r)) * scale;
+    // Scaling by a power of two is exact (no overflow or underflow here), so this is
+    // (ccs * exp(-r)) * scale, with the product by the scale off the polynomial's path.
+    const estimate = expNegative(reduced.r) * (ccs * scale);
     const low = @max(estimate - top_byte_margin, 0);
     const high = estimate + top_byte_margin;
     if (!(estimate >= 0 and high < 256)) return null;
