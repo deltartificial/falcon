@@ -61,6 +61,48 @@ fn divide(x: u32, y_plain: u32) u32 {
     return multiply(x, inverse);
 }
 
+/// The square of the Montgomery factor 2^16 of the lanes, modulo q.
+const montgomery_squared_16: u16 = @intCast((@as(u64, 1) << 32) % q);
+
+/// divide on lanes, in the Montgomery domain of the lanes (2^16 where `multiply` has 2^32): the
+/// same chain, so y^(q-2) and the quotient x / y, as the representative in [1, q].
+fn divideLanes(x: Lanes, y_plain: Lanes) Lanes {
+    const y = productLanes(y_plain, @splat(montgomery_squared_16));
+    const y2 = productLanes(y, y);
+    const y3 = productLanes(y2, y);
+    const y5 = productLanes(y3, y2);
+    const y10 = productLanes(y5, y5);
+    const y20 = productLanes(y10, y10);
+    const y40 = productLanes(y20, y20);
+    const y80 = productLanes(y40, y40);
+    const y160 = productLanes(y80, y80);
+    const y163 = productLanes(y160, y3);
+    const y323 = productLanes(y163, y160);
+    const y646 = productLanes(y323, y323);
+    const y1292 = productLanes(y646, y646);
+    const y1455 = productLanes(y1292, y163);
+    const y2910 = productLanes(y1455, y1455);
+    const y5820 = productLanes(y2910, y2910);
+    const y6143 = productLanes(y5820, y323);
+    const y12286 = productLanes(y6143, y6143);
+    const inverse = productLanes(y12286, y);
+    return productLanes(x, inverse);
+}
+
+/// x * y * 2^-16 mod q in [1, q], for x, y in [1, q].
+inline fn productLanes(x: Lanes, y: Lanes) Lanes {
+    return multiplyLanes(x, y, y *% @as(Lanes, @splat(q_inverse_negated_16)));
+}
+
+/// a[i] = divide(a[i], b[i]) for i below n, on lanes where they fill.
+fn divideAll(n: usize, a: []u16, b: []const u16) void {
+    var start: usize = 0;
+    while (start + lanes <= n) : (start += lanes) {
+        storeLanes(a, start, divideLanes(loadLanes(a, start), loadLanes(b, start)));
+    }
+    for (a[start..n], b[start..n]) |*x, y| x.* = @intCast(divide(x.*, y));
+}
+
 pub fn signedToExternal(logn: u32, v: []const i16, out: []u16) void {
     const n = params.degree(logn);
     std.debug.assert(v.len >= n);
@@ -474,10 +516,8 @@ pub fn divideNtt(logn: u32, a: []u16, b: []const u16) bool {
     std.debug.assert(a.len >= n);
     std.debug.assert(b.len >= n);
     var nonzero: u32 = 0xFFFFFFFF;
-    for (a[0..n], b[0..n]) |*x, y| {
-        nonzero &= @as(u32, y) -% q;
-        x.* = @intCast(divide(x.*, y));
-    }
+    for (b[0..n]) |y| nonzero &= @as(u32, y) -% q;
+    divideAll(n, a, b);
     return (nonzero >> 16) != 0;
 }
 
@@ -570,8 +610,23 @@ pub fn divideSmallToExternal(logn: u32, f: []const i8, g: []const i8, h: []u16, 
     smallToInternal(logn, g, h);
     toNtt(logn, scratch);
     toNtt(logn, h);
-    for (h[0..n], scratch[0..n]) |*x, y| x.* = @intCast(divide(x.*, y));
+    divideAll(n, h, scratch);
     internalToExternal(logn, h);
+}
+
+test "division on lanes matches the scalar one" {
+    var prng = std.Random.DefaultPrng.init(11);
+    const random = prng.random();
+    for (0..2000) |round| {
+        var x: [lanes]u16 = undefined;
+        var y: [lanes]u16 = undefined;
+        for (&x, &y, 0..) |*xv, *yv, lane| {
+            xv.* = random.intRangeAtMost(u16, 1, q);
+            yv.* = if ((round + lane) % 97 == 0) q else random.intRangeAtMost(u16, 1, q);
+        }
+        const actual: [lanes]u16 = divideLanes(x, y);
+        for (actual, x, y) |value, xv, yv| try std.testing.expectEqual(@as(u16, @intCast(divide(xv, yv))), value);
+    }
 }
 
 test "the 16-bit vector NTT matches the scalar one at every vector degree" {
