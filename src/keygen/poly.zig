@@ -69,20 +69,71 @@ pub fn makeBothRoots(logn: u32, prime: mp.SmallPrime, gm: []u32, igm: []u32) voi
     makeInverseRoots(logn, prime.ig, prime.p, prime.p0i, igm);
 }
 
-fn forwardButterfliesLanes(x1: *[mp.lanes]u32, x2: *[mp.lanes]u32, s: u32, p: u32, p0i: u32) void {
+fn forwardButterfliesLanes(x1: *[mp.lanes]u32, x2: *[mp.lanes]u32, s: mp.Lanes, p: u32, p0i: u32) void {
     const modulus: mp.Lanes = @splat(p);
-    const y = mp.mmulLanes(x2.*, @splat(s), modulus, @splat(p0i));
+    const y = mp.mmulLanes(x2.*, s, modulus, @splat(p0i));
     const x: mp.Lanes = x1.*;
     x1.* = mp.addLanes(x, y, modulus);
     x2.* = mp.subLanes(x, y, modulus);
 }
 
-fn inverseButterfliesLanes(x1: *[mp.lanes]u32, x2: *[mp.lanes]u32, s: u32, p: u32, p0i: u32) void {
+fn inverseButterfliesLanes(x1: *[mp.lanes]u32, x2: *[mp.lanes]u32, s: mp.Lanes, p: u32, p0i: u32) void {
     const modulus: mp.Lanes = @splat(p);
     const x: mp.Lanes = x1.*;
     const y: mp.Lanes = x2.*;
     x1.* = mp.halfLanes(mp.addLanes(x, y, modulus), modulus);
-    x2.* = mp.mmulLanes(mp.subLanes(x, y, modulus), @splat(s), modulus, @splat(p0i));
+    x2.* = mp.mmulLanes(mp.subLanes(x, y, modulus), s, modulus, @splat(p0i));
+}
+
+/// Lane l of the first halves of the butterflies of width `half` in two vectors side by side.
+fn splitMask(comptime half: usize, comptime second: bool) @Vector(mp.lanes, i32) {
+    var mask: [mp.lanes]i32 = undefined;
+    for (&mask, 0..) |*entry, lane| {
+        const index = (lane / half) * 2 * half + lane % half + (if (second) half else 0);
+        entry.* = if (index < mp.lanes) index else ~@as(i32, @intCast(index - mp.lanes));
+    }
+    return mask;
+}
+
+/// The inverse of splitMask: element `part * lanes + k` of the two vectors from the halves.
+fn mergeMask(comptime half: usize, comptime part: usize) @Vector(mp.lanes, i32) {
+    var mask: [mp.lanes]i32 = undefined;
+    for (&mask, 0..) |*entry, k| {
+        const index = part * mp.lanes + k;
+        const lane = (index / (2 * half)) * half + index % half;
+        entry.* = if (index % (2 * half) < half) lane else ~@as(i32, @intCast(lane));
+    }
+    return mask;
+}
+
+fn twiddleMask(comptime half: usize) @Vector(mp.lanes, i32) {
+    var mask: [mp.lanes]i32 = undefined;
+    for (&mask, 0..) |*entry, lane| entry.* = @intCast(lane / half);
+    return mask;
+}
+
+/// The butterflies of a stage of width `half` below mp.lanes, two vectors at a time: lanes are
+/// regrouped into first and second halves, with the twiddle of each butterfly beside them.
+fn smallStage(comptime half: usize, comptime inverse: bool, n: usize, a: []u32, twiddles: []const u32, p: u32, p0i: u32) void {
+    comptime std.debug.assert(half < mp.lanes);
+    const chunk = 2 * mp.lanes;
+    std.debug.assert(n % chunk == 0 and twiddles.len >= (n - chunk) / (2 * half) + mp.lanes);
+    var start: usize = 0;
+    while (start < n) : (start += chunk) {
+        const low: mp.Lanes = a[start..][0..mp.lanes].*;
+        const high: mp.Lanes = a[start + mp.lanes ..][0..mp.lanes].*;
+        var x1 = @shuffle(u32, low, high, splitMask(half, false));
+        var x2 = @shuffle(u32, low, high, splitMask(half, true));
+        const loaded: mp.Lanes = twiddles[start / (2 * half) ..][0..mp.lanes].*;
+        const s = @shuffle(u32, loaded, undefined, twiddleMask(half));
+        if (inverse) {
+            inverseButterfliesLanes(@ptrCast(&x1), @ptrCast(&x2), s, p, p0i);
+        } else {
+            forwardButterfliesLanes(@ptrCast(&x1), @ptrCast(&x2), s, p, p0i);
+        }
+        a[start..][0..mp.lanes].* = @shuffle(u32, x1, x2, mergeMask(half, 0));
+        a[start + mp.lanes ..][0..mp.lanes].* = @shuffle(u32, x1, x2, mergeMask(half, 1));
+    }
 }
 
 pub fn ntt(logn: u32, a: []u32, gm: []const u32, p: u32, p0i: u32) void {
@@ -91,15 +142,25 @@ pub fn ntt(logn: u32, a: []u32, gm: []const u32, p: u32, p0i: u32) void {
     std.debug.assert(a.len >= n);
     var t = n;
     var m: usize = 1;
-    while (m < n) : (m <<= 1) {
+    stages: while (m < n) : (m <<= 1) {
         const ht = t >> 1;
+        if (ht < mp.lanes and n >= 2 * mp.lanes) {
+            inline for (0..comptime std.math.log2_int(usize, mp.lanes)) |shift| {
+                if (ht == 1 << shift) {
+                    smallStage(1 << shift, false, n, a, gm[m..], p, p0i);
+                    t = ht;
+                    continue :stages;
+                }
+            }
+            unreachable;
+        }
         var j0: usize = 0;
         for (0..m) |i| {
             const s = gm[i + m];
             if (ht >= mp.lanes) {
                 var j: usize = j0;
                 while (j < j0 + ht) : (j += mp.lanes) {
-                    forwardButterfliesLanes(a[j..][0..mp.lanes], a[j + ht ..][0..mp.lanes], s, p, p0i);
+                    forwardButterfliesLanes(a[j..][0..mp.lanes], a[j + ht ..][0..mp.lanes], @splat(s), p, p0i);
                 }
                 j0 += t;
                 continue;
@@ -122,15 +183,25 @@ pub fn inverseNtt(logn: u32, a: []u32, igm: []const u32, p: u32, p0i: u32) void 
     std.debug.assert(a.len >= n);
     var t: usize = 1;
     var hm = n >> 1;
-    while (hm > 0) : (hm >>= 1) {
+    stages: while (hm > 0) : (hm >>= 1) {
         const dt = t << 1;
+        if (t < mp.lanes and n >= 2 * mp.lanes) {
+            inline for (0..comptime std.math.log2_int(usize, mp.lanes)) |shift| {
+                if (t == 1 << shift) {
+                    smallStage(1 << shift, true, n, a, igm[hm..], p, p0i);
+                    t = dt;
+                    continue :stages;
+                }
+            }
+            unreachable;
+        }
         var j0: usize = 0;
         for (0..hm) |i| {
             const s = igm[i + hm];
             if (t >= mp.lanes) {
                 var j: usize = j0;
                 while (j < j0 + t) : (j += mp.lanes) {
-                    inverseButterfliesLanes(a[j..][0..mp.lanes], a[j + t ..][0..mp.lanes], s, p, p0i);
+                    inverseButterfliesLanes(a[j..][0..mp.lanes], a[j + t ..][0..mp.lanes], @splat(s), p, p0i);
                 }
                 j0 += dt;
                 continue;
