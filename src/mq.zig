@@ -230,7 +230,28 @@ fn inverseModQ(x: u32) u32 {
 }
 
 const forward_16 = twiddlesFor16(tables.forward);
-const inverse_16 = twiddlesFor16(tables.inverse);
+const inverse_16 = twiddlesFor16(doubled(tables.inverse));
+
+/// The inverse twiddles without their factor 1/2: fromNtt divides by 2^logn once, at the end.
+fn doubled(comptime source: [1024]u16) [1024]u16 {
+    @setEvalBranchQuota(100_000);
+    var result: [1024]u16 = undefined;
+    for (source, 0..) |entry, index| result[index] = @intCast((2 * @as(u32, entry)) % q);
+    return result;
+}
+
+/// 2^16 / 2^logn modulo q, as multiplyLanes takes it: its product by x is x / 2^logn.
+const inverse_degree_16 = blk: {
+    @setEvalBranchQuota(100_000);
+    var scales: [params.logn_max + 1]Twiddles16Entry = undefined;
+    for (&scales, 0..) |*scale, logn| {
+        const value: u32 = ((@as(u32, 1) << 16) % q * inverseModQ(@as(u32, 1) << logn)) % q;
+        const canonical: u16 = @intCast(if (value == 0) q else value);
+        scale.* = .{ .value = canonical, .prime = canonical *% q_inverse_negated_16 };
+    }
+    break :blk scales;
+};
+const Twiddles16Entry = struct { value: u16, prime: u16 };
 
 inline fn addLanes(x: Lanes, y: Lanes) Lanes {
     const sum = x + y;
@@ -239,11 +260,6 @@ inline fn addLanes(x: Lanes, y: Lanes) Lanes {
 
 inline fn subLanes(x: Lanes, y: Lanes) Lanes {
     return @select(u16, x > y, x -% y, (x + modulus_lanes) -% y);
-}
-
-inline fn halfLanes(x: Lanes) Lanes {
-    const one: Lanes = @splat(1);
-    return (x + ((@as(Lanes, @splat(0)) -% (x & one)) & modulus_lanes)) >> @splat(1);
 }
 
 const SignedLanes = @Vector(lanes, i16);
@@ -405,7 +421,7 @@ fn inverseLevelSmall(comptime distance: usize, a: []u16, n: usize) void {
         const s_prime = @shuffle(u16, primes, undefined, Level.twiddle);
         const x1 = @shuffle(u16, chunk, undefined, Level.first);
         const x2 = @shuffle(u16, chunk, undefined, Level.second);
-        const y1 = halfLanes(addLanes(x1, x2));
+        const y1 = addLanes(x1, x2);
         const y2 = multiplyLanes(subLanes(x1, x2), s, s_prime);
         storeChunk(a, start, @shuffle(u16, y1, y2, Level.merged));
     }
@@ -422,7 +438,7 @@ fn inverseLevelWide(a: []u16, n: usize, t: usize) void {
         while (j1 < start + t) : (j1 += lanes) {
             const x1 = loadLanes(a, j1);
             const x2 = loadLanes(a, j1 + t);
-            storeLanes(a, j1, halfLanes(addLanes(x1, x2)));
+            storeLanes(a, j1, addLanes(x1, x2));
             storeLanes(a, j1 + t, multiplyLanes(subLanes(x1, x2), s, s_prime));
         }
         start += 2 * t;
@@ -439,6 +455,11 @@ pub fn fromNtt(logn: u32, a: []u16) void {
     inverseLevelSmall(8, a, n);
     var t: usize = lanes;
     while (t < n) : (t <<= 1) inverseLevelWide(a, n, t);
+    const scale = inverse_degree_16[logn];
+    const s: Lanes = @splat(scale.value);
+    const s_prime: Lanes = @splat(scale.prime);
+    var j: usize = 0;
+    while (j < n) : (j += lanes) storeLanes(a, j, multiplyLanes(loadLanes(a, j), s, s_prime));
 }
 
 fn toNttScalar(logn: u32, a: []u16) void {
