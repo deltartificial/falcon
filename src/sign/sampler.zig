@@ -291,10 +291,9 @@ pub const Sampler = struct {
         const n = @as(usize, 1) << @intCast(logn);
         const hn = n >> 1;
 
-        fft.ldl(logn, g00, g01, g11);
-        splitSelfAdjointInPlace(logn, g00, tmp);
-        splitSelfAdjointInPlace(logn, g11, tmp);
-        @memcpy(tmp[0..n], g01[0..n]);
+        fft.ldl(logn, g00, g01, g11, tmp[0..n]);
+        fft.splitSelfAdjointInPlace(logn, g00);
+        fft.splitSelfAdjointInPlace(logn, g11);
         @memcpy(g01[0..hn], g00[0..hn]);
         @memcpy(g01[hn..n], g11[0..hn]);
 
@@ -360,13 +359,6 @@ fn addProductOfDifference(logn: u32, t0: []f64, l10: []const f64, t1: []f64, z1:
         t1[i] = z1[i];
         t1[i + hn] = z1[i + hn];
     }
-}
-
-fn splitSelfAdjointInPlace(logn: u32, g: []f64, tmp: []f64) void {
-    const n = @as(usize, 1) << @intCast(logn);
-    const hn = n >> 1;
-    fft.splitSelfAdjoint(logn, tmp[0..hn], tmp[hn..n], g);
-    @memcpy(g[0..n], tmp[0..n]);
 }
 
 /// The sampler as specified: one attempt at a time, the Bernoulli bytes read one by one.

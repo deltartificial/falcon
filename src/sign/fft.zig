@@ -185,8 +185,8 @@ pub fn mulOwnAdjoint(logn: u32, a: []f64) void {
     }
 }
 
-/// LDL decomposition of [[g00, g01], [adj(g01), g11]]; l10 overwrites g01, d11 overwrites g11.
-pub fn ldl(logn: u32, g00: []const f64, g01: []f64, g11: []f64) void {
+/// LDL decomposition of [[g00, g01], [adj(g01), g11]]: l10 into its own buffer, d11 over g11.
+pub fn ldl(logn: u32, g00: []const f64, g01: []const f64, g11: []f64, l10: []f64) void {
     const hn = size(logn) >> 1;
     var start: usize = 0;
     while (start + pair_lanes <= hn) : (start += pair_lanes) {
@@ -196,8 +196,8 @@ pub fn ldl(logn: u32, g00: []const f64, g01: []f64, g11: []f64) void {
         const mu_re = g01_re * inverse_g00;
         const mu_im = g01_im * inverse_g00;
         g11[start..][0..pair_lanes].* = @as(Pair, g11[start..][0..pair_lanes].*) - (mu_re * g01_re + mu_im * g01_im);
-        g01[start..][0..pair_lanes].* = mu_re;
-        g01[start + hn ..][0..pair_lanes].* = -mu_im;
+        l10[start..][0..pair_lanes].* = mu_re;
+        l10[start + hn ..][0..pair_lanes].* = -mu_im;
     }
     for (start..hn) |i| {
         const inverse_g00 = 1.0 / g00[i];
@@ -206,8 +206,8 @@ pub fn ldl(logn: u32, g00: []const f64, g01: []f64, g11: []f64) void {
         const mu_re = g01_re * inverse_g00;
         const mu_im = g01_im * inverse_g00;
         g11[i] = g11[i] - (mu_re * g01_re + mu_im * g01_im);
-        g01[i] = mu_re;
-        g01[i + hn] = -mu_im;
+        l10[i] = mu_re;
+        l10[i + hn] = -mu_im;
     }
 }
 
@@ -301,6 +301,37 @@ pub fn splitSelfAdjoint(logn: u32, f0: []f64, f1: []f64, f: []const f64) void {
     }
 }
 
+/// splitSelfAdjoint of g into its own halves: f0 into g[0..n/2], f1 into g[n/2..n]. The real
+/// parts of f0 are written in increasing order, each after the two coefficients it reads, which
+/// are not read again; its zero imaginary parts last, past every read.
+pub fn splitSelfAdjointInPlace(logn: u32, g: []f64) void {
+    std.debug.assert(logn >= 2);
+    const hn = size(logn) >> 1;
+    const qn = hn >> 1;
+    std.debug.assert(g.len >= 2 * hn);
+    const half: Pair = @splat(0.5);
+    var start: usize = 0;
+    while (start + pair_lanes <= qn) : (start += pair_lanes) {
+        const re: Quad = g[start << 1 ..][0 .. 2 * pair_lanes].*;
+        const s: Quad = gm[(start + hn) << 1 ..][0 .. 2 * pair_lanes].*;
+        const a_re = evens(re);
+        const b_re = odds(re);
+        g[start..][0..pair_lanes].* = half * (a_re + b_re);
+        g[hn + start ..][0..pair_lanes].* = (half * (a_re - b_re)) * evens(s);
+        g[hn + start + qn ..][0..pair_lanes].* = (half * (b_re - a_re)) * odds(s);
+    }
+    for (start..qn) |i| {
+        const a_re = g[i << 1];
+        const b_re = g[(i << 1) + 1];
+        const s_re = gm[(i + hn) << 1];
+        const s_im = gm[((i + hn) << 1) + 1];
+        g[i] = 0.5 * (a_re + b_re);
+        g[hn + i] = (0.5 * (a_re - b_re)) * s_re;
+        g[hn + i + qn] = (0.5 * (b_re - a_re)) * s_im;
+    }
+    @memset(g[qn..hn], 0.0);
+}
+
 /// Inverse of split: f = f0(x^2) + x*f1(x^2).
 pub fn merge(logn: u32, f: []f64, f0: []const f64, f1: []const f64) void {
     std.debug.assert(logn >= 2);
@@ -368,5 +399,19 @@ test "forward and inverse transforms round-trip" {
         merge(logn, &g, parts[0 .. n / 2], parts[n / 2 .. n]);
         inverse(logn, &g);
         for (0..n) |i| try std.testing.expectApproxEqAbs(f[i], g[i], 1e-6);
+    }
+}
+
+test "splitSelfAdjointInPlace is splitSelfAdjoint, bit for bit" {
+    var random = std.Random.DefaultPrng.init(206);
+    for (2..11) |logn_usize| {
+        const logn: u32 = @intCast(logn_usize);
+        const n = size(logn);
+        var g: [1024]f64 = undefined;
+        for (g[0..n]) |*x| x.* = random.random().float(f64) * 64.0 - 32.0;
+        var expected: [1024]f64 = undefined;
+        splitSelfAdjoint(logn, expected[0 .. n / 2], expected[n / 2 .. n], g[0..n]);
+        splitSelfAdjointInPlace(logn, g[0..n]);
+        for (expected[0..n], g[0..n]) |x, y| try std.testing.expectEqual(@as(u64, @bitCast(x)), @as(u64, @bitCast(y)));
     }
 }
