@@ -5,7 +5,7 @@ const builtin = @import("builtin");
 const saturating_conversions = builtin.cpu.arch == .aarch64;
 
 const two_pow_52: f64 = 4503599627370496.0;
-const two_pow_63: f64 = 9223372036854775808.0;
+pub const two_pow_63: f64 = 9223372036854775808.0;
 
 pub fn scaled(comptime mantissa: i64, comptime exponent: i32) f64 {
     const power: f64 = @bitCast(@as(u64, @intCast(1023 + exponent)) << 52);
