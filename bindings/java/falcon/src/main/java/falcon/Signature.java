@@ -7,7 +7,16 @@ public final class Signature {
     private final byte[] bytes;
 
     public Signature(byte[] bytes) {
-        this.bytes = bytes.clone();
+        this(bytes.clone(), null);
+    }
+
+    private Signature(byte[] bytes, Void owned) {
+        this.bytes = bytes;
+    }
+
+    /** The signature of {@code bytes} itself, which the caller no longer changes. */
+    static Signature owning(byte[] bytes) {
+        return new Signature(bytes, null);
     }
 
     /** A copy of the encoded signature. */

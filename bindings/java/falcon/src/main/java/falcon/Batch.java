@@ -1,5 +1,6 @@
 package falcon;
 
+import java.lang.ref.Reference;
 import java.nio.ByteBuffer;
 import java.util.List;
 
@@ -19,16 +20,16 @@ public final class Batch {
 
     public Batch(List<BatchItem> items) {
         count = items.size();
-        keys = new ByteBuffer[count];
-        int[] layout = new int[count * FIELDS];
-        int[] hashIds = new int[count];
         long total = 0;
         for (BatchItem item : items) {
             total += (long) item.signature.length + item.context.length + item.message.length;
         }
-        if (total > Integer.MAX_VALUE || (long) count * ITEM_SIZE > Integer.MAX_VALUE) {
+        if (total > Integer.MAX_VALUE || (long) count * ITEM_SIZE > Native.STORAGE_SIZE_MAX) {
             throw new IllegalArgumentException("batch over 2 GiB");
         }
+        keys = new ByteBuffer[count];
+        int[] layout = new int[count * FIELDS];
+        int[] hashIds = new int[count];
         data = ByteBuffer.allocateDirect((int) total);
         for (int i = 0; i < count; i++) {
             BatchItem item = items.get(i);
@@ -61,7 +62,11 @@ public final class Batch {
      */
     public boolean[] verify(int workers) {
         byte[] results = new byte[count];
-        Native.check(Native.verifyBatchTable(table, count, results, Math.max(workers, 0)));
+        try {
+            Native.check(Native.verifyBatchTable(table, count, results, Math.max(workers, 0)));
+        } finally {
+            Reference.reachabilityFence(this);
+        }
         boolean[] valid = new boolean[count];
         for (int i = 0; i < count; i++) {
             valid[i] = results[i] == 1;
