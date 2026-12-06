@@ -32,28 +32,33 @@ fn primitiveRoot(logn: u32, root: u32, p: u32, p0i: u32) u32 {
 fn fillRoots(logn: u32, root: u32, start: u32, p: u32, p0i: u32, out: []u32) void {
     const n = degree(logn);
     std.debug.assert(out.len >= n);
-    const shift: u4 = @intCast(reverse_bits - logn);
-    var x = start;
-    if (n < 2 * mp.lanes) {
-        for (0..n) |i| {
-            out[mp.reverse10[i << shift]] = x;
-            x = mp.mmul(x, root, p, p0i);
+    // out[j] = start root^rev(j). Since rev(j + 2^k) = rev(j) + n / 2^(k+1) for j < 2^k, each
+    // doubling multiplies the filled prefix by root^(n / 2^(k+1)); Montgomery products are exact
+    // in [0, p), so the values are those of the powers in order.
+    var factors: [reverse_bits]u32 = undefined;
+    var factor = root;
+    var level = logn;
+    while (level > 0) {
+        level -= 1;
+        factors[level] = factor;
+        factor = mp.mmul(factor, factor, p, p0i);
+    }
+    out[0] = start;
+    var filled: usize = 1;
+    for (factors[0..logn]) |multiplier| {
+        if (filled >= mp.lanes) {
+            const modulus: mp.Lanes = @splat(p);
+            const inverse: mp.Lanes = @splat(p0i);
+            var j: usize = 0;
+            while (j < filled) : (j += mp.lanes) {
+                out[filled + j ..][0..mp.lanes].* = mp.mmulLanes(out[j..][0..mp.lanes].*, @splat(multiplier), modulus, inverse);
+            }
+        } else {
+            for (0..filled) |j| out[filled + j] = mp.mmul(out[j], multiplier, p, p0i);
         }
-        return;
+        filled *= 2;
     }
-    // Powers in mp.lanes interleaved chains; Montgomery products are exact in [0, p).
-    var powers: mp.Lanes = undefined;
-    inline for (0..mp.lanes) |lane| {
-        powers[lane] = x;
-        x = mp.mmul(x, root, p, p0i);
-    }
-    var step = root;
-    for (0..std.math.log2_int(usize, mp.lanes)) |_| step = mp.mmul(step, step, p, p0i);
-    var i: usize = 0;
-    while (i < n) : (i += mp.lanes) {
-        inline for (0..mp.lanes) |lane| out[mp.reverse10[(i + lane) << shift]] = powers[lane];
-        powers = mp.mmulLanes(powers, @splat(step), @splat(p), @splat(p0i));
-    }
+    std.debug.assert(filled == n);
 }
 
 pub fn makeRoots(logn: u32, g: u32, p: u32, p0i: u32, gm: []u32) void {
@@ -539,4 +544,21 @@ pub fn subKfScaledDepth1(logn_top: u32, big_f: []u32, big_len: usize, k: []u32, 
         }
     }
     fromRnsDepth1(n, big_f, big_len);
+}
+
+test "the root tables hold the powers at bit-reversed positions" {
+    var table: [1024]u32 = undefined;
+    for (mp.primes[0..3]) |prime| {
+        for (0..11) |logn_index| {
+            const logn: u32 = @intCast(logn_index);
+            const n = degree(logn);
+            const root = primitiveRoot(logn, prime.g, prime.p, prime.p0i);
+            fillRoots(logn, root, mp.montgomeryOne(prime.p), prime.p, prime.p0i, &table);
+            var x = mp.montgomeryOne(prime.p);
+            for (0..n) |i| {
+                try std.testing.expectEqual(x, table[mp.reverse10[i << @intCast(reverse_bits - logn)]]);
+                x = mp.mmul(x, root, prime.p, prime.p0i);
+            }
+        }
+    }
 }
