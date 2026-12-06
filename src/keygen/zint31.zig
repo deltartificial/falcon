@@ -4,6 +4,12 @@ const mp = @import("mp31.zig");
 const word_mask: u32 = 0x7FFFFFFF;
 const word_bits = 31;
 
+/// Longest integer that rebuildCrt reconstructs, in words (large_words of ntru.zig).
+const crt_words_max = 308;
+/// Widest group of integers whose carries rebuildLanes propagates in a second pass, after the
+/// products: one add and one shift per word on each lane instead of the whole multiply-add.
+const two_pass_width_max = 4;
+
 pub fn mulSmall(m: []u32, x: u32) u32 {
     std.debug.assert(x < (1 << word_bits));
     var carry: u32 = 0;
@@ -65,13 +71,27 @@ pub fn modSmallUnsignedInterleaved(comptime width: usize, d: []const u32, len: u
     // The words above the last whole block start the chains of offset 0.
     inline for (0..width) |c| sums[c] = hornerWords(0, d[c..], blocks * per_block, len, width, z, p, p0i);
     const modulus: Lanes = @splat(p);
+    const inverse: Lanes = @splat(p0i);
     var block = blocks;
-    while (block > 0) {
+    if (block % 2 == 1) {
         block -= 1;
         const words: Lanes = d[block * interleaved_lanes ..][0..interleaved_lanes].*;
-        sums = mp.mmulOf(interleaved_lanes, sums, @splat(z_block), modulus, @splat(p0i));
+        sums = mp.mmulOf(interleaved_lanes, sums, @splat(z_block), modulus, inverse);
         sums = mp.addOf(interleaved_lanes, sums, mp.subOf(interleaved_lanes, words, modulus, modulus), modulus);
     }
+    // Two chains of Horner in z_block^2, odd and even blocks, joined by one more step.
+    const z_pair: Lanes = @splat(mp.mmul(z_block, z_block, p, p0i));
+    var odd: Lanes = @splat(0);
+    while (block > 0) {
+        block -= 2;
+        const high: Lanes = d[(block + 1) * interleaved_lanes ..][0..interleaved_lanes].*;
+        const low: Lanes = d[block * interleaved_lanes ..][0..interleaved_lanes].*;
+        odd = mp.mmulOf(interleaved_lanes, odd, z_pair, modulus, inverse);
+        odd = mp.addOf(interleaved_lanes, odd, mp.subOf(interleaved_lanes, high, modulus, modulus), modulus);
+        sums = mp.mmulOf(interleaved_lanes, sums, z_pair, modulus, inverse);
+        sums = mp.addOf(interleaved_lanes, sums, mp.subOf(interleaved_lanes, low, modulus, modulus), modulus);
+    }
+    sums = mp.addOf(interleaved_lanes, sums, mp.mmulOf(interleaved_lanes, odd, @splat(z_block), modulus, inverse), modulus);
     var result: @Vector(width, u32) = undefined;
     inline for (0..width) |c| {
         var x: u32 = sums[(per_block - 1) * width + c];
@@ -227,6 +247,25 @@ fn rebuildLanes(comptime width: usize, xq: []u32, i: usize, n: usize, prime: mp.
         inline for (0..width) |lane| xr[lane] = modSmallUnsigned(xq[lane..], i, n, prime.p, prime.p0i, prime.r2);
     }
     const xt = mp.mmulOf(width, @splat(prime.s), mp.subOf(width, xp, xr, modulus), modulus, @splat(prime.p0i));
+    if (width <= two_pass_width_max) {
+        std.debug.assert(products.len <= crt_words_max);
+        var partial: [crt_words_max]Wide = undefined;
+        for (products, 0..) |word, j| {
+            const current: Words = xq[j * n ..][0..width].*;
+            partial[j] = @as(Wide, xt) * @as(Wide, @splat(word)) + @as(Wide, current);
+        }
+        var carries: [width]u64 = @splat(0);
+        for (0..products.len) |j| {
+            const target = xq[j * n ..][0..width];
+            inline for (0..width) |lane| {
+                const z = partial[j][lane] + carries[lane];
+                target[lane] = @as(u32, @truncate(z)) & word_mask;
+                carries[lane] = z >> word_bits;
+            }
+        }
+        inline for (0..width) |lane| xq[i * n + lane] = @truncate(carries[lane]);
+        return;
+    }
     var carry: Wide = @splat(0);
     for (products, 0..) |word, j| {
         const current: Words = xq[j * n ..][0..width].*;
