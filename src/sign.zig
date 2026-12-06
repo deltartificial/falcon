@@ -251,7 +251,7 @@ pub const SigningKey = struct {
         return false;
     }
 
-    /// Gram matrix of the basis into scratch as g00 g01 g11, followed by b11 b01.
+    /// Gram matrix of the basis into scratch as g00 g01 g11.
     fn computeGram(self: *SigningKey) void {
         const logn = self.logn;
         const n = params.degree(logn);
@@ -263,7 +263,6 @@ pub const SigningKey = struct {
         const g01 = self.scratch[n .. 2 * n];
         const g11 = self.scratch[2 * n .. 3 * n];
         const t0 = self.scratch[3 * n .. 4 * n];
-        const t1 = self.scratch[4 * n .. 5 * n];
 
         @memcpy(g00, b00);
         fft.mulOwnAdjoint(logn, g00);
@@ -282,9 +281,6 @@ pub const SigningKey = struct {
         @memcpy(t0, b11);
         fft.mulOwnAdjoint(logn, t0);
         fft.add(logn, g11, t0);
-
-        @memcpy(t0, b11);
-        @memcpy(t1, b01);
     }
 
     /// The LDL tree of the Gram matrix of the basis, into tree.
@@ -294,14 +290,14 @@ pub const SigningKey = struct {
         sampler_module.buildTree(self.logn, tree, self.scratch[0..n], self.scratch[n .. 2 * n], self.scratch[2 * n .. 3 * n]);
     }
 
-    /// Target (t0, t1) = (hashed, 0) * B^-1 into scratch[3n..5n], from b11 b01 at scratch[3n..5n].
+    /// Target (t0, t1) = (hashed, 0) * B^-1 into scratch[3n..5n].
     fn computeTarget(self: *SigningKey, hashed: []const u16) void {
         const logn = self.logn;
         const n = params.degree(logn);
-        const b11 = self.scratch[3 * n .. 4 * n];
-        const b01 = self.scratch[4 * n .. 5 * n];
-        const t0 = self.scratch[5 * n .. 6 * n];
-        const t1 = self.scratch[6 * n .. 7 * n];
+        const b01 = self.basis[n .. 2 * n];
+        const b11 = self.basis[3 * n .. 4 * n];
+        const t0 = self.scratch[3 * n .. 4 * n];
+        const t1 = self.scratch[4 * n .. 5 * n];
         for (t0, hashed[0..n]) |*value, coefficient| value.* = @floatFromInt(coefficient);
         fft.forward(logn, t0);
         @memcpy(t1, t0);
@@ -309,7 +305,6 @@ pub const SigningKey = struct {
         fft.mulConst(logn, t1, -inverse_q);
         fft.mul(logn, t0, b11);
         fft.mulConst(logn, t0, inverse_q);
-        std.mem.copyForwards(f64, self.scratch[3 * n .. 5 * n], self.scratch[5 * n .. 7 * n]);
     }
 
     /// Sample a lattice point close to the target; leaves (t0*B, t1*B) in normal form at scratch[4n..6n].
@@ -318,8 +313,6 @@ pub const SigningKey = struct {
         const n = params.degree(logn);
         const s = &self.scratch;
         if (tree) |ldl_tree| {
-            @memcpy(s[3 * n .. 4 * n], self.basis[3 * n .. 4 * n]);
-            @memcpy(s[4 * n .. 5 * n], self.basis[n .. 2 * n]);
             self.computeTarget(hashed);
             sampler.fastFourierSampleTree(s[3 * n .. 4 * n], s[4 * n .. 5 * n], ldl_tree, s[5 * n .. 7 * n]);
         } else {
@@ -335,28 +328,25 @@ pub const SigningKey = struct {
             );
         }
         if (fault.enabled) fault.inject(.sampled, std.mem.sliceAsBytes(s[3 * n .. 5 * n]));
-        std.mem.copyBackwards(f64, s[4 * n .. 6 * n], s[3 * n .. 5 * n]);
-        @memcpy(s[0 .. 4 * n], self.basis[0 .. 4 * n]);
-        const b00 = s[0..n];
-        const b01 = s[n .. 2 * n];
-        const b10 = s[2 * n .. 3 * n];
-        const b11 = s[3 * n .. 4 * n];
-        const t0 = s[4 * n .. 5 * n];
-        const t1 = s[5 * n .. 6 * n];
-        const tx = s[6 * n .. 7 * n];
-        const ty = s[7 * n .. 8 * n];
-        @memcpy(tx, t0);
-        @memcpy(ty, t1);
-        fft.mul(logn, tx, b00);
-        fft.mul(logn, ty, b10);
-        fft.add(logn, tx, ty);
-        @memcpy(ty, t0);
-        fft.mul(logn, ty, b01);
-        @memcpy(t0, tx);
-        fft.mul(logn, t1, b11);
-        fft.add(logn, t1, ty);
-        fft.inverse(logn, t0);
+        const b00 = self.basis[0..n];
+        const b01 = self.basis[n .. 2 * n];
+        const b10 = self.basis[2 * n .. 3 * n];
+        const b11 = self.basis[3 * n .. 4 * n];
+        // (t0, t1) at 3n and 4n; t0*B into 4n..6n: t1*b11 + t0*b01 at 5n, then t0*b00 + t1*b10 at 4n.
+        const t0 = s[3 * n .. 4 * n];
+        const t1 = s[4 * n .. 5 * n];
+        const product1 = s[5 * n .. 6 * n];
+        const term = s[6 * n .. 7 * n];
+        @memcpy(product1, t1);
+        fft.mul(logn, product1, b11);
+        @memcpy(term, t0);
+        fft.mul(logn, term, b01);
+        fft.add(logn, product1, term);
+        fft.mul(logn, t1, b10);
+        fft.mul(logn, t0, b00);
+        fft.add(logn, t1, t0);
         fft.inverse(logn, t1);
+        fft.inverse(logn, product1);
     }
 
     /// Compute s1 = hashed - t0 and s2 = -t1 (into scratch_i16); true when the pair is short enough.
