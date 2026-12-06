@@ -321,21 +321,59 @@ pub fn magnitude(out: []u32, x: []const u32, stride: usize) bool {
     return sign == 1;
 }
 
-/// out = a * b, of a.len + b.len words, a column of products at a time: the products of a column
-/// are summed in 128 bits, so carries run once per word of the result.
+/// Longest factor of mulMagnitudes, in words.
+const product_words_max = 256;
+
+/// out = a * b, of a.len + b.len words, a column of products at a time: with b reversed, a column
+/// is a dot product of contiguous words, summed on lanes and in 128 bits, so carries run once
+/// per word of the result.
 pub fn mulMagnitudes(out: []u32, a: []const u32, b: []const u32) void {
     std.debug.assert(out.len == a.len + b.len and a.len > 0 and b.len > 0);
+    std.debug.assert(b.len <= product_words_max);
+    var reversed_storage: [product_words_max]u32 = undefined;
+    const reversed = reversed_storage[0..b.len];
+    for (reversed, 0..) |*word, index| word.* = b[b.len - 1 - index];
     var sum: u128 = 0;
     for (out[0 .. out.len - 1], 0..) |*word, column| {
         const first = column -| (b.len - 1);
         const last = @min(column, a.len - 1);
         if (first <= last) {
-            for (a[first .. last + 1], 0..) |aw, offset| sum += @as(u64, aw) * b[column - first - offset];
+            // b[column - i] is reversed[i + b.len - 1 - column].
+            const start = first + b.len - 1 - column;
+            sum += dot(a[first .. last + 1], reversed[start..][0 .. last + 1 - first]);
         }
         word.* = @as(u32, @truncate(sum)) & word_mask;
         sum >>= word_bits;
     }
     out[out.len - 1] = @truncate(sum);
+}
+
+/// The sum of x[i] * y[i] for words below 2^31: four products of 62 bits per lane, then folded.
+fn dot(x: []const u32, y: []const u32) u128 {
+    std.debug.assert(x.len == y.len);
+    const Words = @Vector(4, u32);
+    const Wide = @Vector(4, u64);
+    const per_fold = 4;
+    var total: u128 = 0;
+    var index: usize = 0;
+    while (index + per_fold * 4 <= x.len) {
+        var lanes: Wide = @splat(0);
+        inline for (0..per_fold) |_| {
+            const xv: Words = x[index..][0..4].*;
+            const yv: Words = y[index..][0..4].*;
+            lanes += @as(Wide, xv) * @as(Wide, yv);
+            index += 4;
+        }
+        total += @as(u128, lanes[0]) + lanes[1] + lanes[2] + lanes[3];
+    }
+    while (index + 4 <= x.len) : (index += 4) {
+        const xv: Words = x[index..][0..4].*;
+        const yv: Words = y[index..][0..4].*;
+        const lanes = @as(Wide, xv) * @as(Wide, yv);
+        total += @as(u128, lanes[0]) + lanes[1] + lanes[2] + lanes[3];
+    }
+    for (x[index..], y[index..]) |xw, yw| total += @as(u64, xw) * yw;
+    return total;
 }
 
 /// x += y, or x -= y when `negative`, modulo 2^(31 len), x of len words at stride `stride`.
