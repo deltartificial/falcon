@@ -55,7 +55,7 @@ each merged into main once its CI is green, with output always byte-identical to
 The README and docs/COMPARE.md were last updated in #58 (main at 6101e65); #59 to #62 came
 after.
 
-## What was merged (#42 to #65)
+## What was merged (#42 to #66)
 
 | PR | Op | Change |
 | --- | --- | --- |
@@ -83,6 +83,7 @@ after.
 | #63 | keygen | NTT twiddles with -s * p0i precomputed: one product less per Montgomery multiplication |
 | #64 | sign | t0 += l10 * (t1 - z1), t1 = z1 in one pass instead of three passes and two copies |
 | #65 | sign | Gram matrix split in place, l10 written by LDL where it is used: three copies less per node |
+| #66 | sign | LDL writes d11 into the free half of the parent's g01; the children share one f0 |
 
 ## Tried and rejected (do not redo without a new idea)
 
@@ -154,8 +155,7 @@ Sign (~216 µs after #62; sampler `next` ~41 %, Keccak ~20 %, FFT split/merge ~2
    streams exist (none in one signature today).
 3. The sampling tree outside the sampler (~20 % of sign with every FFT operation noinline:
    split 3.7 %, merge 3.2 %, splitSelfAdjoint 2.7 %, memmove 4.4 %, ldl 1.2 %). The copies of
-   the Gram matrix are mostly gone after #65; f0 of g00 and g11 is still duplicated for the
-   children, which overwrite both (LDL writing d11 elsewhere would remove that too). The orthonormality
+   the Gram matrix are gone after #65 and #66. The orthonormality
    check is ~15 % of keygen, the sampling of f and g ~8 %.
 4. A precomputed LDL tree in SigningKey would remove the LDL work from every signature. It changes
    the API and memory footprint, so it needs the owner's decision first.
