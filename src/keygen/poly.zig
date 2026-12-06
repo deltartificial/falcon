@@ -12,6 +12,10 @@ const large_words_max = 308;
 /// Words of the shifted f in subScaledConvolution: degree times the words of F above the shift,
 /// at most 16 * 40 at the levels that subtract without the NTT.
 const convolution_words_max = 1024;
+/// Highest degree that subtracts without the NTT (ntru.min_logn_subtract_ntt is 6).
+const convolution_degree_max = 32;
+/// Words of F summed together in registers by subScaledConvolution.
+const convolution_block = 8;
 
 inline fn degree(logn: u32) usize {
     return @as(usize, 1) << @intCast(logn);
@@ -261,7 +265,7 @@ pub fn subScaled(logn: u32, big_f: []u32, big_len: usize, f: []const u32, flen_f
 fn subScaledConvolution(n: usize, big_f: []u32, big_len: usize, f: []const u32, flen: usize, k: []const u32, sch: u32, scl: u32) bool {
     std.debug.assert(flen > 0 and sch < big_len and scl < word_bits);
     const words = big_len - sch;
-    if (n * words > convolution_words_max) return false;
+    if (n * words > convolution_words_max or n > convolution_degree_max) return false;
     var k_max: u64 = 0;
     for (k[0..n]) |x| k_max = @max(k_max, @abs(@as(i64, @as(i32, @bitCast(x)))));
     if (k_max * n >= (1 << word_bits)) return false;
@@ -282,13 +286,30 @@ fn subScaledConvolution(n: usize, big_f: []u32, big_len: usize, f: []const u32, 
     var sums_storage: [large_words_max]i64 = undefined;
     const sums = sums_storage[0..words];
     for (0..n) |t| {
-        @memset(sums, 0);
+        // |k| < 2^31 / n here, so the negation stays in i32 and the products are the widening
+        // 32 x 32 -> 64-bit multiply-adds of NEON. The sums of a block stay in registers over all
+        // n terms.
+        var factors: [convolution_degree_max]i32 = undefined;
+        var columns: [convolution_degree_max]usize = undefined;
         for (0..n) |i| {
-            const factor: i64 = @as(i32, @bitCast(k[i]));
+            const factor: i32 = @bitCast(k[i]);
             const wraps = i > t;
-            const column = shifted[(if (wraps) n + t - i else t - i) * words ..][0..words];
-            const signed_factor = if (wraps) factor else -factor;
-            for (sums, column) |*sum, word| sum.* += signed_factor * @as(i64, word);
+            factors[i] = if (wraps) factor else -factor;
+            columns[i] = (if (wraps) n + t - i else t - i) * words;
+        }
+        var word_index: usize = 0;
+        while (word_index + convolution_block <= words) : (word_index += convolution_block) {
+            sumBlock(convolution_block, sums, shifted, factors[0..n], columns[0..n], word_index);
+        }
+        const half_block = convolution_block / 2;
+        if (word_index + half_block <= words) {
+            sumBlock(half_block, sums, shifted, factors[0..n], columns[0..n], word_index);
+            word_index += half_block;
+        }
+        for (word_index..words) |tail| {
+            var sum: i64 = 0;
+            for (factors[0..n], columns[0..n]) |factor, column| sum += @as(i64, factor) * @as(i64, shifted[column + tail]);
+            sums[tail] = sum;
         }
         var carry: i64 = 0;
         for (sums, 0..) |sum, w| {
@@ -299,6 +320,16 @@ fn subScaledConvolution(n: usize, big_f: []u32, big_len: usize, f: []const u32, 
         }
     }
     return true;
+}
+
+/// The sums of subScaledConvolution for `width` words of F from `start`.
+inline fn sumBlock(comptime width: usize, sums: []i64, shifted: []const i32, factors: []const i32, columns: []const usize, start: usize) void {
+    var block: @Vector(width, i64) = @splat(0);
+    for (factors, columns) |factor, column| {
+        const word: @Vector(width, i32) = shifted[column + start ..][0..width].*;
+        block += @as(@Vector(width, i64), word) * @as(@Vector(width, i64), @splat(factor));
+    }
+    sums[start..][0..width].* = block;
 }
 
 pub fn subScaledNtt(logn: u32, big_f: []u32, big_len: usize, f: []const u32, flen: usize, k: []const u32, sc: u32, tmp: []u32) void {
