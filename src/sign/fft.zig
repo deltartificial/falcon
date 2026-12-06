@@ -185,8 +185,9 @@ pub fn mulOwnAdjoint(logn: u32, a: []f64) void {
     }
 }
 
-/// LDL decomposition of [[g00, g01], [adj(g01), g11]]: l10 into its own buffer, d11 over g11.
-pub fn ldl(logn: u32, g00: []const f64, g01: []const f64, g11: []f64, l10: []f64) void {
+/// LDL decomposition of [[g00, g01], [adj(g01), g11]]: l10 and d11 into their own buffers. d11
+/// may be g11 itself (each coefficient is read before it is written), and g11 may be g00.
+pub fn ldl(logn: u32, g00: []const f64, g01: []const f64, g11: []const f64, l10: []f64, d11: []f64) void {
     const hn = size(logn) >> 1;
     var start: usize = 0;
     while (start + pair_lanes <= hn) : (start += pair_lanes) {
@@ -195,7 +196,7 @@ pub fn ldl(logn: u32, g00: []const f64, g01: []const f64, g11: []f64, l10: []f64
         const g01_im: Pair = g01[start + hn ..][0..pair_lanes].*;
         const mu_re = g01_re * inverse_g00;
         const mu_im = g01_im * inverse_g00;
-        g11[start..][0..pair_lanes].* = @as(Pair, g11[start..][0..pair_lanes].*) - (mu_re * g01_re + mu_im * g01_im);
+        d11[start..][0..pair_lanes].* = @as(Pair, g11[start..][0..pair_lanes].*) - (mu_re * g01_re + mu_im * g01_im);
         l10[start..][0..pair_lanes].* = mu_re;
         l10[start + hn ..][0..pair_lanes].* = -mu_im;
     }
@@ -205,7 +206,7 @@ pub fn ldl(logn: u32, g00: []const f64, g01: []const f64, g11: []f64, l10: []f64
         const g01_im = g01[i + hn];
         const mu_re = g01_re * inverse_g00;
         const mu_im = g01_im * inverse_g00;
-        g11[i] = g11[i] - (mu_re * g01_re + mu_im * g01_im);
+        d11[i] = g11[i] - (mu_re * g01_re + mu_im * g01_im);
         l10[i] = mu_re;
         l10[i + hn] = -mu_im;
     }

@@ -274,28 +274,30 @@ pub const Sampler = struct {
         const n = @as(usize, 1) << @intCast(self.logn);
         std.debug.assert(tmp.len >= 4 * n);
         switch (self.logn) {
-            inline 1...10 => |logn| self.sampleLevel(logn, t0, t1, g00, g01, g11, tmp),
+            inline 1...10 => |logn| self.sampleLevel(logn, t0, t1, g00, g01, g11, g11, tmp),
             else => unreachable,
         }
     }
 
-    fn sampleLevel(self: *Sampler, comptime logn: u32, t0: []f64, t1: []f64, g00: []f64, g01: []f64, g11: []f64, tmp: []f64) void {
+    /// The level of the tree of degree 2^logn, for the Gram matrix [[g00, g01], [adj(g01), g11]],
+    /// g11 possibly g00 itself; d11 is free space for its LDL, and g00 and g01 are overwritten.
+    fn sampleLevel(self: *Sampler, comptime logn: u32, t0: []f64, t1: []f64, g00: []f64, g01: []f64, g11: []const f64, d11: []f64, tmp: []f64) void {
         if (logn == 1) {
             self.sampleLeaf(t0, t1, g00, g01, g11);
         } else {
-            self.sampleSplit(logn, t0, t1, g00, g01, g11, tmp);
+            self.sampleSplit(logn, t0, t1, g00, g01, g11, d11, tmp);
         }
     }
 
-    fn sampleSplit(self: *Sampler, comptime logn: u32, t0: []f64, t1: []f64, g00: []f64, g01: []f64, g11: []f64, tmp: []f64) void {
+    fn sampleSplit(self: *Sampler, comptime logn: u32, t0: []f64, t1: []f64, g00: []f64, g01: []f64, g11: []const f64, d11: []f64, tmp: []f64) void {
         const n = @as(usize, 1) << @intCast(logn);
         const hn = n >> 1;
 
-        fft.ldl(logn, g00, g01, g11, tmp[0..n]);
+        fft.ldl(logn, g00, g01, g11, tmp[0..n], d11);
         fft.splitSelfAdjointInPlace(logn, g00);
-        fft.splitSelfAdjointInPlace(logn, g11);
-        @memcpy(g01[0..hn], g00[0..hn]);
-        @memcpy(g01[hn..n], g11[0..hn]);
+        fft.splitSelfAdjointInPlace(logn, d11);
+        // g01 is free from here: the space of the children's LDL. Each child's Gram matrix has
+        // f0 of the split on its diagonal, twice, and f1 off it.
 
         const l10 = tmp[0..n];
         const z1 = tmp[2 * n .. 3 * n];
@@ -303,7 +305,7 @@ pub const Sampler = struct {
             const w0 = tmp[n .. n + hn];
             const w1 = tmp[n + hn .. 2 * n];
             fft.split(logn, w0, w1, t1);
-            self.sampleLevel(logn - 1, w0, w1, g11[0..hn], g11[hn..n], g01[hn..n], tmp[2 * n ..]);
+            self.sampleLevel(logn - 1, w0, w1, d11[0..hn], d11[hn..n], d11[0..hn], g01[hn..n], tmp[2 * n ..]);
             fft.merge(logn, z1, w0, w1);
         }
         addProductOfDifference(logn, t0, l10, t1, z1);
@@ -311,7 +313,7 @@ pub const Sampler = struct {
         const w0 = tmp[0..hn];
         const w1 = tmp[hn..n];
         fft.split(logn, w0, w1, t0);
-        self.sampleLevel(logn - 1, w0, w1, g00[0..hn], g00[hn..n], g01[0..hn], tmp[n..]);
+        self.sampleLevel(logn - 1, w0, w1, g00[0..hn], g00[hn..n], g00[0..hn], g01[0..hn], tmp[n..]);
         fft.merge(logn, t0, w0, w1);
     }
 
