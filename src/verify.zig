@@ -60,9 +60,12 @@ pub const VerifyingKey = struct {
         var s2: [params.n_max]i16 = undefined;
         var target: [params.n_max]u16 = undefined;
         var product: [params.n_max]u16 = undefined;
-        if (!codec.compressedDecode(signature[body_offset..], s2[0..n])) return false;
+        // Groups of s2 are decoded between the blocks of hashToPoint, a scalar chain the core runs
+        // beside the next permutation; whatever is left is decoded and checked after.
+        var decoder = codec.CompressedDecoder.init(signature[body_offset..], s2[0..n]);
+        hash.hashToPointWith(signature[nonce_offset..body_offset], mu, target[0..n], &decoder);
+        if (!decoder.finish()) return false;
         const norm_s2 = mq.signedSquaredNorm(logn, s2[0..n]);
-        hash.hashToPoint(signature[nonce_offset..body_offset], mu, target[0..n]);
         mq.externalToInternal(logn, target[0..n]);
         mq.signedToInternal(logn, s2[0..n], product[0..n]);
         mq.toNtt(logn, product[0..n]);

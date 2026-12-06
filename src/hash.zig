@@ -61,7 +61,23 @@ pub fn computeMu(
 
 const hash_rejection_limit: u16 = 61445;
 
+const Idle = struct {
+    inline fn step(self: *Idle) void {
+        _ = self;
+    }
+};
+
 pub fn hashToPoint(nonce: []const u8, mu: *const [params.mu_size]u8, c: []u16) void {
+    var idle: Idle = .{};
+    hashToPointWith(nonce, mu, c, &idle);
+}
+
+/// Steps of the side work of hashToPointWith run after each block squeezed.
+const side_steps_per_block = 8;
+
+/// hashToPoint, running `side.step()` after each block squeezed: independent integer work the
+/// core overlaps with the next permutation, on NEON with the SHA3 extension.
+pub fn hashToPointWith(nonce: []const u8, mu: *const [params.mu_size]u8, c: []u16, side: anytype) void {
     std.debug.assert(nonce.len == params.nonce_size);
     std.debug.assert(c.len >= 4);
     std.debug.assert(c.len <= params.n_max);
@@ -72,6 +88,7 @@ pub fn hashToPoint(nonce: []const u8, mu: *const [params.mu_size]u8, c: []u16) v
     var filled: usize = 0;
     while (filled < c.len) {
         shake.squeeze(&buffer);
+        for (0..side_steps_per_block) |_| side.step();
         var position: usize = 0;
         while (position < buffer.len and filled < c.len) : (position += 2) {
             const w = std.mem.readInt(u16, buffer[position..][0..2], .little);
