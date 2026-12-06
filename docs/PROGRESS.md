@@ -51,14 +51,15 @@ each merged into main once its CI is green, with output always byte-identical to
 | Main after #62 | | ~107.5 | | ~2,590 | ~216 | ~8.7 |
 | Main after #66 (bench, mean) | ~641 | ~105 | ~4.5 | ~2,656 | ~210 | ~8.7 |
 | Main after #71 (bench, median of 3) | ~631 | ~95 | ~4.4 | ~2,571 | ~194 | ~8.6 |
+| Main after #72 (bench, median of 3) | ~628 | | | ~2,527 | | |
 | Same, ExpandedSigningKey | | ~89 | | | ~179 | |
 | Owner's M4 Pro figures | 1,600 | 102 | 6.2 | 8,100 | 203 | 12 |
 | fn-dsa 0.4.0 (reference) | 3,135 | 154 | 17.1 | 16,471 | 305 | 33.5 |
 
-The README table is updated in every performance PR (last: #71); it was updated after #66 (machine under load from other apps, so keygen is a
+The README table is updated in every performance PR (last: #72); it was updated after #66 (machine under load from other apps, so keygen is a
 little high); docs/COMPARE.md was last updated in #58 (main at 6101e65).
 
-## What was merged (#42 to #71)
+## What was merged (#42 to #72)
 
 | PR | Op | Change |
 | --- | --- | --- |
@@ -90,6 +91,7 @@ little high); docs/COMPARE.md was last updated in #58 (main at 6101e65).
 | #67 | docs | README table after #66; Bezout pass measurements |
 | #68 | sign | `ExpandedSigningKey`: the LDL tree built once at init (new type; SigningKey and the C ABI unchanged), sign -7 % |
 | #69 | sign | gaussian0 on the top limb only (12 lanes, 3-limb compare on a tie), two attempts per round: sign -7 % |
+| #72 | keygen | degree-2 convolution, pass 1: two words per 4-lane vector, the previous word loaded instead of carried; no per-word branch on the length of f: keygen -2.3 % (Falcon-1024) |
 | #71 | keygen | carries of the small convolutions (n <= 4) kept in general registers: keygen -2.7 % |
 | #70 | sign | degree-5 Remez polynomial for exp in the threshold's top byte (bound proven by tools/exp_fit.py), margin 2^-14: sign -2 % |
 
