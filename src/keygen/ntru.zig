@@ -78,18 +78,6 @@ fn solveDeepest(logn: u32, f: []const i8, g: []const i8, tmp: []u32) bool {
     const fp_big = tmp[0..slen];
     const gp_big = tmp[slen .. 2 * slen];
     const fgp = tmp[2 * slen .. 4 * slen];
-    const t1 = tmp[4 * slen ..];
-    // f' and g' side by side, word j of each at 2j and 2j + 1, rebuild on lanes.
-    const pair = tmp[0 .. 2 * slen];
-    for (0..slen) |j| {
-        pair[2 * j] = fgp[j];
-        pair[2 * j + 1] = fgp[slen + j];
-    }
-    zint.rebuildCrt(pair, slen, 2, 1, false, t1);
-    for (0..slen) |j| {
-        fgp[j] = pair[2 * j];
-        fgp[slen + j] = pair[2 * j + 1];
-    }
     if (bezout(gp_big, fp_big, fgp[0..slen], fgp[slen..]) != 0xFFFFFFFF) return false;
     return zint.mulSmall(fp_big, q) == 0;
 }
@@ -233,14 +221,7 @@ fn computeUnreducedFDirect(level: Level, tmp: []u32) void {
     const fd = tmp[(level.llen + 2 * slen) * n ..][0 .. tlen * level.hn];
     const work = tmp[(level.llen + 2 * slen) * n + tlen * level.hn ..];
     std.debug.assert(work.len >= 2 * (tlen + slen) + n);
-    const igm = work[0..n];
-    for (0..slen) |i| {
-        const prime = mp.primes[i];
-        poly.makeInverseRoots(level.logn, prime.ig, prime.p, prime.p0i, igm);
-        poly.inverseNtt(level.logn, fgt[i * n ..][0..n], igm, prime.p, prime.p0i);
-        poly.inverseNtt(level.logn, fgt[(slen + i) * n ..][0..n], igm, prime.p, prime.p0i);
-    }
-    zint.rebuildCrt(fgt, slen, n, 2, true, work);
+    if (level.depth < plainMinDepth(level.logn_top)) fgToPlain(level.logn, slen, fgt, true, work);
     const gt = fgt[slen * n ..];
     const f_magnitude = work[0..tlen];
     const g_magnitude = work[tlen..][0..slen];
@@ -657,13 +638,83 @@ fn makeFgIntermediate(logn_top: u32, f: []const i8, g: []const i8, depth: u32, w
     while (d < depth) : (d += 1) makeFgStep(logn_top, d, work);
 }
 
+/// First depth at which f and g are kept as integers rather than residues: where the degree is at
+/// most direct_degree_max, the level is saved, and below depth 0.
+fn plainMinDepth(logn: u32) u32 {
+    return @max(logn -| std.math.log2_int(usize, direct_degree_max), min_saved_depth[logn], 1);
+}
+
+/// f and g of degree 2^logn from residues modulo `len` primes, in NTT form, to integers of `len`
+/// words, signed or not.
+fn fgToPlain(logn: u32, len: usize, fg: []u32, signed: bool, data: []u32) void {
+    const n = degree(logn);
+    if (logn > 0) {
+        const igm = data[0..n];
+        for (0..len) |i| {
+            const prime = mp.primes[i];
+            poly.makeInverseRoots(logn, prime.ig, prime.p, prime.p0i, igm);
+            poly.inverseNtt(logn, fg[i * n ..][0..n], igm, prime.p, prime.p0i);
+            poly.inverseNtt(logn, fg[(len + i) * n ..][0..n], igm, prime.p, prime.p0i);
+        }
+    }
+    zint.rebuildCrt(fg[0 .. 2 * len * n], len, n, 2, signed, data);
+}
+
+/// makeFgStep on integers: N(f)(y) = fe(y)^2 - y fo(y)^2 modulo y^hn + 1 for f = fe(x^2) + x fo(x^2),
+/// and the same for g, from integers of slen words to integers of tlen words.
+fn makeFgStepPlain(logn_top: u32, depth: u32, work: []u32) void {
+    const level = Level.init(logn_top, depth);
+    const n = level.n;
+    const hn = level.hn;
+    const slen = level.slen;
+    const tlen = level.tlen;
+    std.debug.assert(n <= direct_degree_max);
+    copyWithin(work, 0, 2 * n * slen, 2 * hn * tlen);
+    const out = work[0 .. 2 * hn * tlen];
+    const source = work[2 * hn * tlen ..][0 .. 2 * n * slen];
+    const data = work[2 * hn * tlen + 2 * n * slen ..];
+    std.debug.assert(data.len >= (n + 2) * slen);
+    const magnitudes = data[0 .. n * slen];
+    const product = data[n * slen ..][0 .. 2 * slen];
+    @memset(out, 0);
+    for (0..2) |polynomial| {
+        const x = source[polynomial * n * slen ..][0 .. n * slen];
+        const norm = out[polynomial * hn * tlen ..][0 .. hn * tlen];
+        var negative: [direct_degree_max]bool = undefined;
+        for (0..n) |c| negative[c] = zint.magnitude(magnitudes[c * slen ..][0..slen], x[c..], n);
+        for (0..hn) |i| {
+            for (i..hn) |j| {
+                inline for (0..2) |odd| {
+                    const a = 2 * i + odd;
+                    const b = 2 * j + odd;
+                    zint.mulMagnitudes(product, magnitudes[a * slen ..][0..slen], magnitudes[b * slen ..][0..slen]);
+                    // fe_i fe_j of y^(i + j), and -fo_i fo_j of y^(i + j + 1); negated past y^hn.
+                    // The terms (i, j) and (j, i) are equal.
+                    const index = i + j + odd;
+                    const wraps = index >= hn;
+                    const sign = (negative[a] != negative[b]) != ((odd == 1) != wraps);
+                    const target = norm[if (wraps) index - hn else index..];
+                    zint.addSigned(target, tlen, hn, product, sign);
+                    if (j > i) zint.addSigned(target, tlen, hn, product, sign);
+                }
+            }
+        }
+    }
+}
+
 fn makeFgDeepest(logn: u32, f: []const i8, g: []const i8, tmp: []u32) void {
     var work = tmp;
     makeFgDepth0(logn, f, g, work);
+    const plain_min = plainMinDepth(logn);
     var d: u32 = 0;
     while (d < logn) : (d += 1) {
-        makeFgStep(logn, d, work);
         const next = d + 1;
+        if (d < plain_min) {
+            makeFgStep(logn, d, work);
+            if (next == plain_min) fgToPlain(logn - next, small_words[next], work, next < logn, work[2 * small_words[next] << @intCast(logn - next) ..]);
+        } else {
+            makeFgStepPlain(logn, d, work);
+        }
         if (next < logn and next >= min_saved_depth[logn]) {
             const fg_len = small_words[next] << @intCast(logn + 1 - next);
             const saved_offset = work.len - fg_len;
