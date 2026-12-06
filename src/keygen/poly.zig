@@ -398,10 +398,23 @@ fn convolutionOfDegree(comptime n: usize, big_f: []u32, big_len: usize, f: []con
     std.debug.assert(n * words <= convolution_sums_max);
     var partial_storage: [convolution_sums_max]i64 = undefined;
     var previous: Words = @splat(0);
-    for (0..words) |w| {
-        const current: Words = if (w < flen) f[w * n ..][0..n].* else sign_words;
+    const f_words = @min(flen, words);
+    var first_scalar: usize = 0;
+    if (n == 2 and f_words >= 3) {
+        first_scalar = pairsOfDegree2(big_f, sch, f, f_words, &rotation, shift, back_shift, partial_storage[0 .. 2 * f_words]);
+        previous = f[(first_scalar - 1) * n ..][0..n].*;
+    }
+    for (first_scalar..f_words) |w| {
+        const current: Words = f[w * n ..][0..n].*;
         const shifted: Factors = @bitCast(((current << shift) & mask) | (previous >> back_shift));
         previous = current;
+        var sum: Sums = @as(Sums, big_f[(sch + w) * n ..][0..n].*);
+        inline for (0..n) |j| sum += @as(Sums, @splat(shifted[j])) * @as(Sums, rotation[j]);
+        partial_storage[w * n ..][0..n].* = sum;
+    }
+    for (f_words..words) |w| {
+        const shifted: Factors = @bitCast(((sign_words << shift) & mask) | (previous >> back_shift));
+        previous = sign_words;
         var sum: Sums = @as(Sums, big_f[(sch + w) * n ..][0..n].*);
         inline for (0..n) |j| sum += @as(Sums, @splat(shifted[j])) * @as(Sums, rotation[j]);
         partial_storage[w * n ..][0..n].* = sum;
@@ -427,6 +440,41 @@ inline fn inGeneralRegister(comptime lanes: usize, x: i64) i64 {
         : [r] "=r" (-> i64),
         : [x] "0" (x),
     );
+}
+
+/// Pass 1 of the degree-2 convolution on words 0 to an odd count below f_words, two words a
+/// vector: the shifted word needs only its own and the previous word of f, both loaded. Returns
+/// the first word left.
+fn pairsOfDegree2(big_f: []const u32, sch: usize, f: []const u32, f_words: usize, rotation: *const [2]@Vector(2, i32), shift: @Vector(2, u5), back_shift: @Vector(2, u5), partial: []i64) usize {
+    const Quad = @Vector(4, u32);
+    const Sums = @Vector(4, i64);
+    const mask: Quad = @splat(word_mask);
+    const quad_shift: @Vector(4, u5) = @splat(shift[0]);
+    const quad_back: @Vector(4, u5) = @splat(back_shift[0]);
+    const r0: Sums = @as(@Vector(4, i32), @shuffle(i32, rotation[0], undefined, [4]i32{ 0, 1, 0, 1 }));
+    const r1: Sums = @as(@Vector(4, i32), @shuffle(i32, rotation[1], undefined, [4]i32{ 0, 1, 0, 1 }));
+    // Word 0 has no previous word: done with the pairs from word 1.
+    {
+        const current: @Vector(2, u32) = f[0..2].*;
+        const shifted: @Vector(2, i32) = @bitCast((current << shift) & @as(@Vector(2, u32), @splat(word_mask)));
+        var sum: @Vector(2, i64) = big_f[sch * 2 ..][0..2].*;
+        sum += @as(@Vector(2, i64), @splat(shifted[0])) * @as(@Vector(2, i64), rotation[0]);
+        sum += @as(@Vector(2, i64), @splat(shifted[1])) * @as(@Vector(2, i64), rotation[1]);
+        partial[0..2].* = sum;
+    }
+    var w: usize = 1;
+    while (w + 2 <= f_words) : (w += 2) {
+        const current: Quad = f[w * 2 ..][0..4].*;
+        const previous: Quad = f[(w - 1) * 2 ..][0..4].*;
+        const shifted: @Vector(4, i32) = @bitCast(((current << quad_shift) & mask) | (previous >> quad_back));
+        const s0: Sums = @shuffle(i32, shifted, undefined, [4]i32{ 0, 0, 2, 2 });
+        const s1: Sums = @shuffle(i32, shifted, undefined, [4]i32{ 1, 1, 3, 3 });
+        var sum: Sums = @as(Quad, big_f[(sch + w) * 2 ..][0..4].*);
+        sum += s0 * r0;
+        sum += s1 * r1;
+        partial[w * 2 ..][0..4].* = sum;
+    }
+    return w;
 }
 
 pub fn subScaledNtt(logn: u32, big_f: []u32, big_len: usize, f: []const u32, flen: usize, k: []const u32, sc: u32, tmp: []u32) void {
