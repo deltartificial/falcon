@@ -77,7 +77,17 @@ fn solveDeepest(logn: u32, f: []const i8, g: []const i8, tmp: []u32) bool {
     const gp_big = tmp[slen .. 2 * slen];
     const fgp = tmp[2 * slen .. 4 * slen];
     const t1 = tmp[4 * slen ..];
-    zint.rebuildCrt(fgp, slen, 1, 2, false, t1);
+    // f' and g' side by side, word j of each at 2j and 2j + 1, rebuild on lanes.
+    const pair = tmp[0 .. 2 * slen];
+    for (0..slen) |j| {
+        pair[2 * j] = fgp[j];
+        pair[2 * j + 1] = fgp[slen + j];
+    }
+    zint.rebuildCrt(pair, slen, 2, 1, false, t1);
+    for (0..slen) |j| {
+        fgp[j] = pair[2 * j];
+        fgp[slen + j] = pair[2 * j + 1];
+    }
     if (bezout(gp_big, fp_big, fgp[0..slen], fgp[slen..]) != 0xFFFFFFFF) return false;
     return zint.mulSmall(fp_big, q) == 0;
 }
