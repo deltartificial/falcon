@@ -257,6 +257,27 @@ fn quotientOfProduct(v: []u64, x: []const u64, u: []const u64, y: []const u64, y
     }
 }
 
+/// Bits above 2*len*31 - 62*pass that a and b were seen to reach: 74 at most, over every length.
+const shrink_margin_bits = 3 * limb_bits;
+
+/// Limbs a and b need after `pass` passes on operands of `len` words, with a margin: each pass of
+/// 62 steps takes about 62 bits off their lengths together, so off the larger. The bound
+/// depends on the length and the pass only.
+fn activeLimbsBound(len: usize, pass: usize) usize {
+    const total = 2 * word_bits * len + shrink_margin_bits;
+    const taken = steps * pass;
+    if (taken >= total) return 2;
+    return @max(2, (total - taken + limb_bits - 1) / limb_bits);
+}
+
+/// The limbs of a and b kept for the next pass: down to `bound`, while the dropped limbs are
+/// zero, so that a and b are exact on any input.
+inline fn shrunkLimbs(a: []const u64, b: []const u64, active: usize, bound: usize) usize {
+    var kept = active;
+    while (kept > bound and (a[kept - 1] | b[kept - 1]) == 0) kept -= 1;
+    return kept;
+}
+
 inline fn conditionalNegate(x: i64, negative: u64) i64 {
     const mask: i64 = @bitCast(negative);
     return (x ^ mask) - mask;
@@ -289,9 +310,12 @@ pub fn bezout(u: []u32, v: []u32, x: []const u32, y: []const u32) u32 {
     @memcpy(u_second, y_limbs);
     const y_inverse = negInverse(y_limbs[0]);
     var remaining = 2 * word_bits * len + word_bits;
-    while (true) {
-        var f = reductionFactors(approximate(a, b));
-        const negatives = linearDivide(a, b, f);
+    var active = limbs;
+    var pass: usize = 0;
+    while (true) : (pass += 1) {
+        active = shrunkLimbs(a, b, active, activeLimbsBound(len, pass));
+        var f = reductionFactors(approximate(a[0..active], b[0..active]));
+        const negatives = linearDivide(a[0..active], b[0..active], f);
         f.xa = conditionalNegate(f.xa, negatives[0]);
         f.xb = conditionalNegate(f.xb, negatives[0]);
         f.ya = conditionalNegate(f.ya, negatives[1]);
