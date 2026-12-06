@@ -317,10 +317,37 @@ const Modulus = struct {
         return self.mmul(a, self.r2);
     }
 
-    inline fn solveG(self: Modulus, mg: u32, big_f: u32, f: u32) u32 {
-        return self.div(self.add(q, self.mmul(mg, big_f)), f);
+    /// solveG with f given as R / f, from montgomeryInverses.
+    inline fn solveGInverse(self: Modulus, mg: u32, big_f: u32, f_inverse: u32) u32 {
+        return self.mmul(self.add(q, self.mmul(mg, big_f)), f_inverse);
     }
 };
+
+/// out[k] = R / x[k] modulo the first prime (R = 2^32), for x[k] in [1, p), by Montgomery's
+/// batch inversion: prefix products on every lane, one division, then the way back.
+fn montgomeryInverses(x: []const u32, out: []u32) void {
+    const m = first_modulus;
+    std.debug.assert(x.len == out.len and x.len % mp.lanes == 0 and x.len > 0);
+    for (x) |word| std.debug.assert(word != 0 and word < m.p);
+    const modulus: mp.Lanes = @splat(m.p);
+    const inverse: mp.Lanes = @splat(m.p0i);
+    const blocks = x.len / mp.lanes;
+    var product: mp.Lanes = x[0..mp.lanes].*;
+    out[0..mp.lanes].* = product;
+    for (1..blocks) |block| {
+        product = mp.mmulLanes(product, x[block * mp.lanes ..][0..mp.lanes].*, modulus, inverse);
+        out[block * mp.lanes ..][0..mp.lanes].* = product;
+    }
+    const montgomery_one: mp.Lanes = @splat(m.mmul(m.r2, 1));
+    var running = mp.divLanes(montgomery_one, product, modulus);
+    var block = blocks - 1;
+    while (block > 0) : (block -= 1) {
+        const previous: mp.Lanes = out[(block - 1) * mp.lanes ..][0..mp.lanes].*;
+        out[block * mp.lanes ..][0..mp.lanes].* = mp.mmulLanes(running, previous, modulus, inverse);
+        running = mp.mmulLanes(running, x[block * mp.lanes ..][0..mp.lanes].*, modulus, inverse);
+    }
+    out[0..mp.lanes].* = running;
+}
 
 const first_modulus: Modulus = .{ .p = mp.p0.p, .p0i = mp.p0.p0i, .r2 = mp.p0.r2 };
 
@@ -359,7 +386,7 @@ inline fn storeReversed(words: []u32, last: usize, values: mp.Lanes) void {
 }
 
 /// babaiTerms for mp.lanes values of i from `start`, their mirrors j = n - 1 - i read reversed.
-fn babaiTermsLanes(n: usize, start: usize, t1: []const u32, t2: []u32, t3: []u32) void {
+fn babaiTermsLanes(n: usize, start: usize, t1: []const u32, t2: []u32, t3: []u32, inverses: []const u32) void {
     const m = first_modulus;
     const modulus: mp.Lanes = @splat(m.p);
     const inverse: mp.Lanes = @splat(m.p0i);
@@ -376,8 +403,10 @@ fn babaiTermsLanes(n: usize, start: usize, t1: []const u32, t2: []u32, t3: []u32
     const mg0 = mp.mmulLanes(tg0, r2, modulus, inverse);
     const mg1 = mp.mmulLanes(tg1, r2, modulus, inverse);
     const q_lanes: mp.Lanes = @splat(q);
-    const tG0 = mp.divLanes(mp.addLanes(q_lanes, mp.mmulLanes(mg0, tF0, modulus, inverse), modulus), tf0, modulus);
-    const tG1 = mp.divLanes(mp.addLanes(q_lanes, mp.mmulLanes(mg1, tF1, modulus, inverse), modulus), tf1, modulus);
+    const inverse0: mp.Lanes = inverses[start..][0..mp.lanes].*;
+    const inverse1 = loadReversed(inverses, last);
+    const tG0 = mp.mmulLanes(mp.addLanes(q_lanes, mp.mmulLanes(mg0, tF0, modulus, inverse), modulus), inverse0, modulus, inverse);
+    const tG1 = mp.mmulLanes(mp.addLanes(q_lanes, mp.mmulLanes(mg1, tF1, modulus, inverse), modulus), inverse1, modulus, inverse);
     const kd = mp.addLanes(mp.mmulLanes(mf0, tf1, modulus, inverse), mp.mmulLanes(mg0, tg1, modulus, inverse), modulus);
     t2[start..][0..mp.lanes].* = mp.addLanes(mp.mmulLanes(mf1, tF0, modulus, inverse), mp.mmulLanes(mg1, tG0, modulus, inverse), modulus);
     storeReversed(t2, last, mp.addLanes(mp.mmulLanes(mf0, tF1, modulus, inverse), mp.mmulLanes(mg0, tG1, modulus, inverse), modulus));
@@ -385,10 +414,10 @@ fn babaiTermsLanes(n: usize, start: usize, t1: []const u32, t2: []u32, t3: []u32
     storeReversed(t3, last, kd);
 }
 
-fn babaiTerms(n: usize, t1: []const u32, t2: []u32, t3: []u32) void {
+fn babaiTerms(n: usize, t1: []const u32, t2: []u32, t3: []u32, inverses: []const u32) void {
     const m = first_modulus;
     var start: usize = 0;
-    while (start + mp.lanes <= n >> 1) : (start += mp.lanes) babaiTermsLanes(n, start, t1, t2, t3);
+    while (start + mp.lanes <= n >> 1) : (start += mp.lanes) babaiTermsLanes(n, start, t1, t2, t3, inverses);
     for (start..n >> 1) |i| {
         const j = n - 1 - i;
         const tf0 = t3[i];
@@ -401,8 +430,8 @@ fn babaiTerms(n: usize, t1: []const u32, t2: []u32, t3: []u32) void {
         const mf1 = m.toMontgomery(tf1);
         const mg0 = m.toMontgomery(tg0);
         const mg1 = m.toMontgomery(tg1);
-        const tG0 = m.solveG(mg0, tF0, tf0);
-        const tG1 = m.solveG(mg1, tF1, tf1);
+        const tG0 = m.solveGInverse(mg0, tF0, inverses[i]);
+        const tG1 = m.solveGInverse(mg1, tF1, inverses[j]);
         const kd = m.add(m.mmul(mf0, tf1), m.mmul(mg0, tg1));
         t2[i] = m.add(m.mmul(mf1, tF0), m.mmul(mg1, tG0));
         t2[j] = m.add(m.mmul(mf0, tF1), m.mmul(mg0, tG1));
@@ -432,7 +461,7 @@ inline fn scaledFixed(word: u32) Fxr {
     return Fxr.fromScaled32(@bitCast(x));
 }
 
-fn reduceDepth0(n: usize, t1: []u32, t2: []u32, t3: []const u32, t4: []const u32) void {
+fn reduceDepth0(n: usize, t1: []u32, t2: []u32, t3: []const u32, t4: []const u32, inverses: []const u32) void {
     const m = first_modulus;
     const modulus: mp.Lanes = @splat(m.p);
     const inverse: mp.Lanes = @splat(m.p0i);
@@ -445,14 +474,14 @@ fn reduceDepth0(n: usize, t1: []u32, t2: []u32, t3: []const u32, t4: []const u32
         const tF = mp.subLanes(t1[start..][0..mp.lanes].*, mp.mmulLanes(mf, t2[start..][0..mp.lanes].*, modulus, inverse), modulus);
         const numerator = mp.addLanes(@splat(q), mp.mmulLanes(mg, tF, modulus, inverse), modulus);
         t1[start..][0..mp.lanes].* = tF;
-        t2[start..][0..mp.lanes].* = mp.divLanes(numerator, f, modulus);
+        t2[start..][0..mp.lanes].* = mp.mmulLanes(numerator, inverses[start..][0..mp.lanes].*, modulus, inverse);
     }
     for (start..n) |i| {
         const mf = m.toMontgomery(t3[i]);
         const mg = m.toMontgomery(t4[i]);
         const tF = m.sub(t1[i], m.mmul(mf, t2[i]));
         t1[i] = tF;
-        t2[i] = m.solveG(mg, tF, t3[i]);
+        t2[i] = m.solveGInverse(mg, tF, inverses[i]);
     }
 }
 
@@ -469,7 +498,8 @@ fn solveDepth0(logn: u32, f: []const i8, g: []const i8, tmp_u32: []u32, tmp_fxr:
     poly.setSmall(logn, f, m.p, t3);
     poly.ntt(logn, t3, t4, m.p, m.p0i);
     for (t3) |word| if (word == 0) return false;
-    babaiTerms(n, t1, t2, t3);
+    inversesOf(t3, t5);
+    babaiTerms(n, t1, t2, t3, t5);
     poly.makeInverseRoots(logn, mp.primes[0].ig, m.p, m.p0i, t4);
     poly.inverseNtt(logn, t2, t4, m.p, m.p0i);
     poly.inverseNtt(logn, t3, t4, m.p, m.p0i);
@@ -482,13 +512,21 @@ fn solveDepth0(logn: u32, f: []const i8, g: []const i8, tmp_u32: []u32, tmp_fxr:
     poly.ntt(logn, t2, t5, m.p, m.p0i);
     poly.ntt(logn, t3, t5, m.p, m.p0i);
     poly.ntt(logn, t4, t5, m.p, m.p0i);
-    reduceDepth0(n, t1, t2, t3, t4);
+    inversesOf(t3, t5);
+    reduceDepth0(n, t1, t2, t3, t4, t5);
     poly.makeInverseRoots(logn, mp.primes[0].ig, m.p, m.p0i, t3);
     poly.inverseNtt(logn, t1, t3, m.p, m.p0i);
     poly.inverseNtt(logn, t2, t3, m.p, m.p0i);
     poly.normalize(logn, t1, m.p);
     poly.normalize(logn, t2, m.p);
     return true;
+}
+
+/// R / x[k] for every k, by batches on lanes when they fill.
+fn inversesOf(x: []const u32, out: []u32) void {
+    if (x.len % mp.lanes == 0) return montgomeryInverses(x, out);
+    const m = first_modulus;
+    for (x, out) |word, *result| result.* = m.div(m.mmul(m.r2, 1), word);
 }
 
 fn makeFgDepth0(logn: u32, f: []const i8, g: []const i8, tmp: []u32) void {
@@ -577,5 +615,17 @@ fn makeFgDeepest(logn: u32, f: []const i8, g: []const i8, tmp: []u32) void {
             copyWithin(work, 0, fg_len, saved_offset);
             work = work[0..saved_offset];
         }
+    }
+}
+
+test "batch inverses match one division each" {
+    const m = first_modulus;
+    var prng = std.Random.DefaultPrng.init(29);
+    var x: [1024]u32 = undefined;
+    var inverses: [1024]u32 = undefined;
+    for ([_]usize{ 8, 16, 64, 1024 }) |len| {
+        for (x[0..len], 0..) |*word, index| word.* = if (index % 5 == 0) @intCast(m.p - 1 - index) else 1 + prng.random().uintLessThan(u32, m.p - 1);
+        inversesOf(x[0..len], inverses[0..len]);
+        for (x[0..len], inverses[0..len]) |word, result| try std.testing.expectEqual(m.div(m.mmul(m.r2, 1), word), result);
     }
 }
