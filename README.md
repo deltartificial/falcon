@@ -12,7 +12,9 @@ Keys and signatures are byte-identical to the reference vectors; every signature
 | Falcon-512                        | 0.64 ms  | 105 µs | 4.5 µs |
 | Falcon-1024                       | 2.7 ms   | 210 µs | 8.7 µs |
 
-`zig build bench -Doptimize=ReleaseFast`, one thread.
+`zig build bench -Doptimize=ReleaseFast`, one thread. `ExpandedSigningKey` keeps the LDL tree of
+the key (about 90 kB more) and signs in 98 µs (Falcon-512) and 198 µs (Falcon-1024), with the
+same signatures.
 
 The same keys and signatures, byte for byte, on x86_64 and arm64, Linux, macOS and Windows, with
 and without AVX and FMA: the fixed vectors of `vectors/` and fresh ones from the `fn-dsa`

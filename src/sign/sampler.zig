@@ -318,34 +318,134 @@ pub const Sampler = struct {
     }
 
     fn sampleLeaf(self: *Sampler, t0: []f64, t1: []f64, g00: []const f64, g01: []const f64, g11: []const f64) void {
-        const g00_re = g00[0];
-        const g01_re = g01[0];
-        const g01_im = g01[1];
-        const inverse_g00 = 1.0 / g00_re;
-        const mu_re = g01_re * inverse_g00;
-        const mu_im = g01_im * inverse_g00;
-        const d11_re = g11[0] - (mu_re * g01_re + mu_im * g01_im);
-        const l01_re = mu_re;
-        const l01_im = -mu_im;
+        self.sampleLeafOf(t0, t1, leafOf(self.logn, g00, g01, g11));
+    }
 
+    fn sampleLeafOf(self: *Sampler, t0: []f64, t1: []f64, leaf: Leaf) void {
         const w0 = t1[0];
         const w1 = t1[1];
-        const right_leaf = @sqrt(d11_re) * inverse_sigma[self.logn];
-        const y0: f64 = @floatFromInt(self.next(w0, right_leaf));
-        const y1: f64 = @floatFromInt(self.next(w1, right_leaf));
+        const y0: f64 = @floatFromInt(self.next(w0, leaf.right_isigma));
+        const y1: f64 = @floatFromInt(self.next(w1, leaf.right_isigma));
 
         const a_re = w0 - y0;
         const a_im = w1 - y1;
-        const x0 = t0[0] + (a_re * l01_re - a_im * l01_im);
-        const x1 = t0[1] + (a_re * l01_im + a_im * l01_re);
+        const x0 = t0[0] + (a_re * leaf.l01_re - a_im * leaf.l01_im);
+        const x1 = t0[1] + (a_re * leaf.l01_im + a_im * leaf.l01_re);
         t1[0] = y0;
         t1[1] = y1;
 
-        const left_leaf = @sqrt(g00_re) * inverse_sigma[self.logn];
-        t0[0] = @floatFromInt(self.next(x0, left_leaf));
-        t0[1] = @floatFromInt(self.next(x1, left_leaf));
+        t0[0] = @floatFromInt(self.next(x0, leaf.left_isigma));
+        t0[1] = @floatFromInt(self.next(x1, leaf.left_isigma));
+    }
+
+    /// Fast Fourier sampling of (t0, t1) along a tree from `buildTree`: the operations, and so
+    /// the doubles, of `fastFourierSample` on the Gram matrix the tree was built from, without its
+    /// LDL decompositions. tmp holds 2 polynomials.
+    pub fn fastFourierSampleTree(self: *Sampler, t0: []f64, t1: []f64, tree: []const f64, tmp: []f64) void {
+        const n = @as(usize, 1) << @intCast(self.logn);
+        std.debug.assert(tree.len >= treeSize(self.logn));
+        std.debug.assert(tmp.len >= 2 * n);
+        switch (self.logn) {
+            inline 1...10 => |logn| self.sampleTreeLevel(logn, t0, t1, tree, tmp),
+            else => unreachable,
+        }
+    }
+
+    fn sampleTreeLevel(self: *Sampler, comptime logn: u32, t0: []f64, t1: []f64, tree: []const f64, tmp: []f64) void {
+        if (logn == 1) {
+            self.sampleLeafOf(t0, t1, Leaf.load(tree));
+            return;
+        }
+        const n = @as(usize, 1) << @intCast(logn);
+        const hn = n >> 1;
+        const child_size = treeSize(logn - 1);
+        const l10 = tree[0..n];
+        const right = tree[n..][0..child_size];
+        const left = tree[n + child_size ..][0..child_size];
+        const w0 = tmp[0..hn];
+        const w1 = tmp[hn..n];
+        const z1 = tmp[n .. 2 * n];
+
+        fft.split(logn, w0, w1, t1);
+        self.sampleTreeLevel(logn - 1, w0, w1, right, tmp[n..]);
+        fft.merge(logn, z1, w0, w1);
+        addProductOfDifference(logn, t0, l10, t1, z1);
+
+        fft.split(logn, w0, w1, t0);
+        self.sampleTreeLevel(logn - 1, w0, w1, left, tmp[n..]);
+        fft.merge(logn, t0, w0, w1);
     }
 };
+
+/// Doubles in the LDL tree of degree 2^logn: l10 at each inner node, a `Leaf` at each leaf.
+pub fn treeSize(logn: u32) usize {
+    std.debug.assert(logn >= 1 and logn <= 10);
+    return @as(usize, logn + 1) << @intCast(logn);
+}
+
+/// The LDL tree that `fastFourierSample` computes for the Gram matrix [[g00, g01], [adj(g01), g11]]
+/// of degree 2^logn, inner nodes before their right then left subtrees. The Gram matrix is
+/// clobbered.
+pub fn buildTree(logn: u32, tree: []f64, g00: []f64, g01: []f64, g11: []f64) void {
+    std.debug.assert(tree.len >= treeSize(logn));
+    switch (logn) {
+        inline 1...10 => |degree_log| buildLevel(degree_log, logn, tree, g00, g01, g11, g11),
+        else => unreachable,
+    }
+}
+
+/// The memory of `sampleLevel`: g11 possibly g00 itself, d11 free space for its LDL.
+fn buildLevel(comptime logn: u32, logn_top: u32, tree: []f64, g00: []f64, g01: []f64, g11: []const f64, d11: []f64) void {
+    if (logn == 1) {
+        leafOf(logn_top, g00, g01, g11).store(tree[0..Leaf.size]);
+        return;
+    }
+    const n = @as(usize, 1) << @intCast(logn);
+    const hn = n >> 1;
+    const child_size = treeSize(logn - 1);
+    fft.ldl(logn, g00, g01, g11, tree[0..n], d11);
+    fft.splitSelfAdjointInPlace(logn, g00);
+    fft.splitSelfAdjointInPlace(logn, d11);
+    const right = tree[n..][0..child_size];
+    const left = tree[n + child_size ..][0..child_size];
+    buildLevel(logn - 1, logn_top, right, d11[0..hn], d11[hn..n], d11[0..hn], g01[hn..n]);
+    buildLevel(logn - 1, logn_top, left, g00[0..hn], g00[hn..n], g00[0..hn], g01[0..hn]);
+}
+
+/// What a leaf of the tree samples with: l01 of its LDL and the inverse deviations of its two
+/// halves.
+const Leaf = struct {
+    l01_re: f64,
+    l01_im: f64,
+    right_isigma: f64,
+    left_isigma: f64,
+
+    const size = 4;
+
+    fn load(values: []const f64) Leaf {
+        return .{ .l01_re = values[0], .l01_im = values[1], .right_isigma = values[2], .left_isigma = values[3] };
+    }
+
+    fn store(leaf: Leaf, values: []f64) void {
+        values[0..size].* = .{ leaf.l01_re, leaf.l01_im, leaf.right_isigma, leaf.left_isigma };
+    }
+};
+
+fn leafOf(logn_top: u32, g00: []const f64, g01: []const f64, g11: []const f64) Leaf {
+    const g00_re = g00[0];
+    const g01_re = g01[0];
+    const g01_im = g01[1];
+    const inverse_g00 = 1.0 / g00_re;
+    const mu_re = g01_re * inverse_g00;
+    const mu_im = g01_im * inverse_g00;
+    const d11_re = g11[0] - (mu_re * g01_re + mu_im * g01_im);
+    return .{
+        .l01_re = mu_re,
+        .l01_im = -mu_im,
+        .right_isigma = @sqrt(d11_re) * inverse_sigma[logn_top],
+        .left_isigma = @sqrt(g00_re) * inverse_sigma[logn_top],
+    };
+}
 
 /// t0 += l10 * (t1 - z1) and then t1 = z1, in one pass: per element the operations, and so the
 /// doubles, of fft.sub, fft.mul and fft.add on copies.

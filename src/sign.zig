@@ -7,7 +7,8 @@ const fault = @import("fault.zig");
 const VerifyingKey = @import("verify.zig").VerifyingKey;
 const flr = @import("sign/flr.zig");
 const fft = @import("sign/fft.zig");
-const Sampler = @import("sign/sampler.zig").Sampler;
+const sampler_module = @import("sign/sampler.zig");
+const Sampler = sampler_module.Sampler;
 
 const Shake256 = @import("shake.zig").Shake256;
 
@@ -173,6 +174,19 @@ pub const SigningKey = struct {
         message: []const u8,
         signature: []u8,
     ) Error!void {
+        return self.signAlong(null, randomness, context, id, message, signature);
+    }
+
+    /// `sign`, along the LDL tree of this key when one is given.
+    fn signAlong(
+        self: *SigningKey,
+        tree: ?[]const f64,
+        randomness: *const [randomness_size]u8,
+        context: []const u8,
+        id: hash.HashIdentifier,
+        message: []const u8,
+        signature: []u8,
+    ) Error!void {
         if (signature.len != params.signatureSize(self.logn)) return error.InvalidSignatureLength;
         if (context.len > params.context_size_max) return error.ContextTooLong;
         var mu: [params.mu_size]u8 = undefined;
@@ -188,7 +202,7 @@ pub const SigningKey = struct {
         shake.update(&mu);
         shake.update(randomness);
         shake.squeeze(&seed);
-        if (!self.signWithSeed(&seed, &mu, signature)) {
+        if (!self.signWithSeed(tree, &seed, &mu, signature)) {
             @memset(signature, 0);
             return error.SigningFailed;
         }
@@ -200,7 +214,7 @@ pub const SigningKey = struct {
         }
     }
 
-    fn signWithSeed(self: *SigningKey, seed: *const [randomness_size]u8, mu: *const [params.mu_size]u8, signature: []u8) bool {
+    fn signWithSeed(self: *SigningKey, tree: ?[]const f64, seed: *const [randomness_size]u8, mu: *const [params.mu_size]u8, signature: []u8) bool {
         const n = params.degree(self.logn);
         std.debug.assert(signature.len == params.signatureSize(self.logn));
         var sampler_seed: [randomness_size + 1]u8 = undefined;
@@ -214,7 +228,7 @@ pub const SigningKey = struct {
             sampler.nextBytes(&nonce);
             const hashed = self.scratch_u16[0..n];
             hash.hashToPoint(&nonce, mu, hashed);
-            self.sampleLatticePoint(&sampler, hashed);
+            self.sampleLatticePoint(&sampler, tree, hashed);
             if (sampler.exhausted) continue;
             if (!self.shortVector(hashed)) continue;
             if (fault.enabled) fault.inject(.s2, std.mem.sliceAsBytes(self.scratch_i16[0..n]));
@@ -263,6 +277,13 @@ pub const SigningKey = struct {
         @memcpy(t1, b01);
     }
 
+    /// The LDL tree of the Gram matrix of the basis, into tree.
+    fn computeTree(self: *SigningKey, tree: []f64) void {
+        const n = params.degree(self.logn);
+        self.computeGram();
+        sampler_module.buildTree(self.logn, tree, self.scratch[0..n], self.scratch[n .. 2 * n], self.scratch[2 * n .. 3 * n]);
+    }
+
     /// Target (t0, t1) = (hashed, 0) * B^-1 into scratch[3n..5n], from b11 b01 at scratch[3n..5n].
     fn computeTarget(self: *SigningKey, hashed: []const u16) void {
         const logn = self.logn;
@@ -282,20 +303,27 @@ pub const SigningKey = struct {
     }
 
     /// Sample a lattice point close to the target; leaves (t0*B, t1*B) in normal form at scratch[4n..6n].
-    fn sampleLatticePoint(self: *SigningKey, sampler: *Sampler, hashed: []const u16) void {
+    fn sampleLatticePoint(self: *SigningKey, sampler: *Sampler, tree: ?[]const f64, hashed: []const u16) void {
         const logn = self.logn;
         const n = params.degree(logn);
-        self.computeGram();
-        self.computeTarget(hashed);
         const s = &self.scratch;
-        sampler.fastFourierSample(
-            s[3 * n .. 4 * n],
-            s[4 * n .. 5 * n],
-            s[0..n],
-            s[n .. 2 * n],
-            s[2 * n .. 3 * n],
-            s[5 * n .. 9 * n],
-        );
+        if (tree) |ldl_tree| {
+            @memcpy(s[3 * n .. 4 * n], self.basis[3 * n .. 4 * n]);
+            @memcpy(s[4 * n .. 5 * n], self.basis[n .. 2 * n]);
+            self.computeTarget(hashed);
+            sampler.fastFourierSampleTree(s[3 * n .. 4 * n], s[4 * n .. 5 * n], ldl_tree, s[5 * n .. 7 * n]);
+        } else {
+            self.computeGram();
+            self.computeTarget(hashed);
+            sampler.fastFourierSample(
+                s[3 * n .. 4 * n],
+                s[4 * n .. 5 * n],
+                s[0..n],
+                s[n .. 2 * n],
+                s[2 * n .. 3 * n],
+                s[5 * n .. 9 * n],
+            );
+        }
         if (fault.enabled) fault.inject(.sampled, std.mem.sliceAsBytes(s[3 * n .. 5 * n]));
         std.mem.copyBackwards(f64, s[4 * n .. 6 * n], s[3 * n .. 5 * n]);
         @memcpy(s[0 .. 4 * n], self.basis[0 .. 4 * n]);
@@ -345,6 +373,39 @@ pub const SigningKey = struct {
         }
         squared_norm |= @bitCast(@as(i32, @bitCast(overflow)) >> 31);
         return squared_norm <= mq.squared_norm_bound[self.logn];
+    }
+};
+
+/// A signing key with the LDL tree of its basis precomputed: signing skips the Gram matrix and
+/// its decompositions, with the same signatures. About 90 kB more than `SigningKey` (210 kB in
+/// all), so prefer `init` on caller storage.
+pub const ExpandedSigningKey = struct {
+    key: SigningKey,
+    tree: [sampler_module.treeSize(params.logn_max)]f64,
+
+    pub fn decode(bytes: []const u8) Error!ExpandedSigningKey {
+        var expanded: ExpandedSigningKey = undefined;
+        try expanded.init(bytes);
+        return expanded;
+    }
+
+    /// Decode an encoded signing key in place and build its tree.
+    pub fn init(self: *ExpandedSigningKey, bytes: []const u8) Error!void {
+        try self.key.init(bytes);
+        self.key.computeTree(self.tree[0..sampler_module.treeSize(self.key.logn)]);
+    }
+
+    /// `SigningKey.sign`, with the same arguments, errors and signatures.
+    pub fn sign(
+        self: *ExpandedSigningKey,
+        randomness: *const [randomness_size]u8,
+        context: []const u8,
+        id: hash.HashIdentifier,
+        message: []const u8,
+        signature: []u8,
+    ) Error!void {
+        const tree = self.tree[0..sampler_module.treeSize(self.key.logn)];
+        return self.key.signAlong(tree, randomness, context, id, message, signature);
     }
 };
 

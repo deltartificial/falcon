@@ -56,7 +56,7 @@ each merged into main once its CI is green, with output always byte-identical to
 The README table was updated after #66 (machine under load from other apps, so keygen is a
 little high); docs/COMPARE.md was last updated in #58 (main at 6101e65).
 
-## What was merged (#42 to #66)
+## What was merged (#42 to #68)
 
 | PR | Op | Change |
 | --- | --- | --- |
@@ -85,6 +85,8 @@ little high); docs/COMPARE.md was last updated in #58 (main at 6101e65).
 | #64 | sign | t0 += l10 * (t1 - z1), t1 = z1 in one pass instead of three passes and two copies |
 | #65 | sign | Gram matrix split in place, l10 written by LDL where it is used: three copies less per node |
 | #66 | sign | LDL writes d11 into the free half of the parent's g01; the children share one f0 |
+| #67 | docs | README table after #66; Bezout pass measurements |
+| #68 | sign | `ExpandedSigningKey`: the LDL tree built once at init (new type; SigningKey and the C ABI unchanged), sign -7 % |
 
 ## Tried and rejected (do not redo without a new idea)
 
@@ -163,8 +165,14 @@ Sign (~216 µs after #62; sampler `next` ~41 %, Keccak ~20 %, FFT split/merge ~2
    split 3.7 %, merge 3.2 %, splitSelfAdjoint 2.7 %, memmove 4.4 %, ldl 1.2 %). The copies of
    the Gram matrix are gone after #65 and #66. The orthonormality
    check is ~15 % of keygen, the sampling of f and g ~8 %.
-4. A precomputed LDL tree in SigningKey would remove the LDL work from every signature. It changes
-   the API and memory footprint, so it needs the owner's decision first.
+4. The precomputed LDL tree is `ExpandedSigningKey` (#68), a separate type, because
+   `FALCON_DECODED_SIGNING_KEY_SIZE` (122,880 bytes, in include/falcon.h and every binding)
+   leaves no room for 90 kB more in `SigningKey`. Moving the C ABI and bindings to it is the
+   owner's decision. Profile along the tree (Falcon-1024): `next` 52 %, Keccak squeeze 23 %,
+   split 4.3 %, merge 3 %, addProductOfDifference 2.8 %, inverse FFT 2.1 %, verifyMu 1.9 %.
+5. Pairing the two `next` calls of a leaf (same inverse deviation): the second depends on the
+   first only through its offset in the stream, which is one of a few strides in the common
+   case; evaluating both sets of attempts at once would cut the serial chain.
 
 Verify (~9 µs; Keccak ~33 %, NTT ~25 %, decoder ~21 %): mostly bound by the serial Keccak
 chain; the NTT could use lazy reduction in signed 16-bit lanes (same final values).
