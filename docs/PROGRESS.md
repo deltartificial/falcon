@@ -55,7 +55,7 @@ each merged into main once its CI is green, with output always byte-identical to
 The README and docs/COMPARE.md were last updated in #58 (main at 6101e65); #59 to #62 came
 after.
 
-## What was merged (#42 to #62)
+## What was merged (#42 to #63)
 
 | PR | Op | Change |
 | --- | --- | --- |
@@ -80,6 +80,7 @@ after.
 | #60 | sign | threshold estimate: exp(-r) * (ccs * scale), one product off the chain |
 | #61 | sign | integer parts in the FP domain (frintz/frintm) instead of a trip through GPRs |
 | #62 | all | Keccak-f[1600] as one asm loop on SHA3 (no spills, rho and pi in place along the pi cycle) |
+| #63 | keygen | NTT twiddles with -s * p0i precomputed: one product less per Montgomery multiplication |
 
 ## Tried and rejected (do not redo without a new idea)
 
@@ -92,6 +93,16 @@ after.
   (worse); gaussian0 fast path on the high limb alone (neutral); z computed as a double from
   z0 (neutral).
 - Sampling tree: FFT operations force-inlined at degrees up to 16 (neutral).
+- Sampler: top byte decided by comparing the drawn byte with the estimate interval in f64,
+  without the conversions to integers (branch-free: neutral; with two branches on the outcome:
+  +24 %, the outcome is not predictable).
+- Keccak fully unrolled with registers renamed instead of moved: 150.5 vs 151.6 ns, the moves
+  were already free. The asm loop runs at about 20 cycles per round, near the throughput of its
+  ~67 SHA3/NEON instructions; little is left in the permutation itself.
+- Degree-2 convolution of reduceF in one pass (products and carries together): +1 %.
+- Bezout: the modular correction of each pass applied while the next pass reads its limbs,
+  instead of its own pass (finishModular, 2 % of keygen): -0.2 %, the work moves into the
+  main loop.
 - Mod-q Montgomery in plain Zig signed arithmetic (without SQDMULH): slower.
 - Integer dot products on 8 lanes: slower than 4.
 - Bezout: two-pass linearModular (products, then carries): slower than one pass; select-based
@@ -112,14 +123,16 @@ interest).
 Keygen (~2.6 ms; Bezout ~22 %, the depth-9 degree-2 convolution ~11 %, fixed-point FFT ~15 %,
 NTTs ~13 %, Keccak ~7 %, CRT ~4 %):
 
-1. Bezout (deepest level, ~2.6 calls per key, ~220 µs each for 207-word operands). Per pass:
+1. Bezout (deepest level, ~2.6 calls per key, ~220 µs each for 207-word operands; with every
+   part noinline: linearModular 4.7 % of keygen, linearDivide 3.5 %, reductionFactors 3.1 %,
+   approximate 2.3 %, finishModular 2.0 %, quotientOfProduct 0.9 %). Per pass:
    linearModular ~430 ns (13 cycles per limb, though 2 umulh per cycle would allow ~6:
    the bottleneck is not understood yet; try hand-written asm), linearDivide ~300 ns,
    reductionFactors ~200 ns (62 dependent steps on 128-bit approximations, ~11 cycles each),
    approximate ~160 ns. Ideas: asm for linearModular; reductionFactors with flag-driven
    `csel` on both differences in asm; a subquadratic product of pass matrices
    (larger change).
-2. Degree-2 convolution in reduceF at depth 9: pass 1 on 2-lane vectors, pass 2 two serial carry
+2. Degree-2 convolution in reduceF at depth 9 (~12 % of keygen as convolutionOfDegree(2)): pass 1 on 2-lane vectors, pass 2 two serial carry
    chains. Ideas: carry-lookahead for pass 2; fusing with the following shrinkLength scan.
 3. Fixed-point FFT (Q32.32, ~6.2 cycles per butterfly, close to the multiply throughput); checkOrthoNorm
    runs ~15 times per key (4 FFTs of 1024 each). The first layers of fromSmall have integer
