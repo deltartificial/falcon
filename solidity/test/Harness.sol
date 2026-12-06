@@ -247,6 +247,7 @@ contract PhaseHarness {
         bytes calldata signature
     ) external returns (uint256[PHASES] memory gas, bool accepted) {
         Shake256.enter(FNDSACore.workspaceEnd(1 << logn));
+        Shake256.loadConstants();
         bool decodedKey = measureKeyAndMu(logn, key, message, context);
         accepted = measureSignature(logn, signature) && decodedKey;
         Shake256.leave();

@@ -9,7 +9,7 @@ Foundry, as a git submodule:
 
 ```sh
 forge install deltartificial/zig-fn-dsa
-echo 'falcon/=lib/falcon/solidity/src/' >> remappings.txt
+echo 'falcon/=lib/zig-fn-dsa/solidity/src/' >> remappings.txt
 ```
 
 Soldeer, as a git dependency (pin a commit):
@@ -51,7 +51,11 @@ optimizerSteps = ":fDnTOcmu"
 ```
 
 Or deploy `FNDSAVerifier512` / `FNDSAVerifier1024` once and call them (ERC-7913 included); see
-`examples/FNDSAAccount.sol` for an ERC-1271 account on top of a verifier.
+`examples/FNDSAAccount.sol` for an ERC-1271 account on top of a verifier. The ERC-7913 entry point
+verifies `hash` under an empty context, so a signature is bound only to what `hash` commits to:
+the example account signs under the context `abi.encodePacked(block.chainid, address(this))`
+instead, so that one signature does not replay on another account of the same key or on another
+chain.
 
 ## API
 
@@ -121,7 +125,7 @@ forge script script/Deploy.s.sol --rpc-url http://127.0.0.1:18545 --broadcast \
 cast call 0x5FbDB2315678afecb367f032d93F642f64180aa3 "logn()(uint256)" --rpc-url http://127.0.0.1:18545
 ```
 
-Each verifier is 21,933 bytes of runtime code (limit 24,576).
+Each verifier is 22,017 bytes of runtime code (limit 24,576).
 
 ## Test
 
@@ -156,33 +160,33 @@ The full Yul optimizer sequence did not finish (over 20 minutes and 24 GB on the
 
 | FN-DSA-512 | Before | Legacy | via-IR |
 | --- | ---: | ---: | ---: |
-| encoded key | 1,292,866 | 1,172,694 | 1,054,456 |
-| encoded key, external mu | 1,246,806 | 1,126,926 | 1,012,700 |
-| registered key | 922,536 | 854,084 | 763,666 |
-| registered key, external mu | 876,447 | 808,314 | 721,798 |
-| ERC-7913, encoded key | | 1,172,561 | 1,054,578 |
-| ERC-7913, registered key | | 854,204 | 763,755 |
-| SHA-256 pre-hash on chain | | 1,173,773 | 1,056,459 |
-| register (once per key) | 650,410 | 600,512 | 574,059 |
+| encoded key | 1,292,866 | 1,160,072 | 1,043,458 |
+| encoded key, external mu | 1,246,806 | 1,116,933 | 1,003,821 |
+| registered key | 922,536 | 844,091 | 754,787 |
+| registered key, external mu | 876,447 | 800,950 | 715,038 |
+| ERC-7913, encoded key | | 1,159,939 | 1,043,580 |
+| ERC-7913, registered key | | 844,211 | 754,876 |
+| SHA-256 pre-hash on chain | | 1,161,939 | 1,046,802 |
+| register (once per key) | 650,410 | 598,140 | 572,365 |
 
 | FN-DSA-1024 | Legacy | via-IR |
 | --- | ---: | ---: |
-| encoded key | 2,306,515 | 2,070,211 |
-| encoded key, external mu | 2,260,747 | 2,028,455 |
-| registered key | 1,673,274 | 1,491,976 |
-| ERC-7913, encoded key | 2,306,382 | 2,070,333 |
-| register (once per key) | 1,122,724 | 1,069,484 |
+| encoded key | 2,287,334 | 2,052,813 |
+| encoded key, external mu | 2,244,195 | 2,013,176 |
+| registered key | 1,656,722 | 1,476,697 |
+| ERC-7913, encoded key | 2,287,201 | 2,052,935 |
+| register (once per key) | 1,120,352 | 1,067,790 |
 
 | Phase, FN-DSA-512 | Before | via-IR |
 | --- | ---: | ---: |
-| decode and hash the key (7 Keccak-f) | 370,468 | 292,511 |
-| mu (1 Keccak-f) | 46,340 | 41,655 |
+| decode and hash the key (7 Keccak-f) | 370,468 | 290,392 |
+| mu (1 Keccak-f) | 46,340 | 39,536 |
 | decode s2 | 164,433 | 110,363 |
-| hash to point (9 Keccak-f) | 368,642 | 324,647 |
+| hash to point (9 Keccak-f) | 368,642 | 323,264 |
 | forward NTT, distances 256 to 4 | 77,556 | 60,071 |
 | distances 2 and 1, product, inverse 1 and 2 | 120,021 | 105,784 |
-| inverse NTT, distances 4 to 256 | 77,785 | 66,070 |
-| norm | 62,401 | 48,614 |
+| inverse NTT, distances 4 to 256 | 77,785 | 64,918 |
+| norm | 62,401 | 44,134 |
 
 One Keccak-f[1600] costs 34,862 gas (`Shake256Test`; 39,485 before); SHAKE256 is about 60 % of a
 verification.

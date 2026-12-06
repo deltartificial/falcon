@@ -34,8 +34,7 @@ library FNDSACore {
     uint256 private constant BOUND = 0x0000000000009003000000000000900300000000000090030000000000009003;
 
     // Workspace after the Keccak state (Shake256.WORKSPACE_END). Polynomials hold coefficient i as
-    // a big-endian 64-bit lane at byte 8 i, four to a word. squeeze writes 160 bytes: MU spills
-    // into the gap before BLOCK, the hashed key into POLYNOMIAL before s2 is decoded there.
+    // a big-endian 64-bit lane at byte 8 i, four to a word.
     uint256 internal constant MU = 0x960;
     uint256 internal constant BLOCK = 0xa00;
     uint256 internal constant FORWARD_TWIDDLES = 0xac0;
@@ -124,7 +123,7 @@ library FNDSACore {
         if (!keyShape(logn, publicKey) || context.length > CONTEXT_SIZE_MAX || !signatureShape(logn, signature)) {
             return false;
         }
-        Shake256.enter(workspaceEnd(1 << logn));
+        enter(logn);
         if (loadKey(logn, publicKey)) {
             computeMu(logn, oid, oidLength, context, source, length, location);
             ok = verifySignature(logn, signature);
@@ -148,7 +147,7 @@ library FNDSACore {
         if (!keyDataShape(logn, keyData) || context.length > CONTEXT_SIZE_MAX || !signatureShape(logn, signature)) {
             return false;
         }
-        Shake256.enter(workspaceEnd(1 << logn));
+        enter(logn);
         copyKeyData(logn, keyData);
         computeMu(logn, oid, oidLength, context, source, length, location);
         ok = verifySignature(logn, signature);
@@ -162,7 +161,7 @@ library FNDSACore {
         returns (bool ok)
     {
         if (!keyShape(logn, publicKey) || mu.length != MU_SIZE || !signatureShape(logn, signature)) return false;
-        Shake256.enter(workspaceEnd(1 << logn));
+        enter(logn);
         if (loadKey(logn, publicKey)) {
             assembly {
                 calldatacopy(MU, mu.offset, MU_SIZE)
@@ -180,7 +179,7 @@ library FNDSACore {
         if (!keyDataShape(logn, keyData) || mu.length != MU_SIZE || !signatureShape(logn, signature)) {
             return false;
         }
-        Shake256.enter(workspaceEnd(1 << logn));
+        enter(logn);
         copyKeyData(logn, keyData);
         assembly {
             calldatacopy(MU, mu.offset, MU_SIZE)
@@ -195,8 +194,12 @@ library FNDSACore {
         if (!keyShape(logn, publicKey)) return (false, keyData);
         uint256 size = keyDataSize(logn);
         uint256 start = key(1 << logn);
-        Shake256.enter(workspaceEnd(1 << logn));
+        enter(logn);
         ok = loadKey(logn, publicKey);
+        if (!ok) {
+            Shake256.leave();
+            return (false, keyData);
+        }
         uint256 free = Shake256.free();
         assembly {
             keyData := free
@@ -204,18 +207,37 @@ library FNDSACore {
             mcopy(add(keyData, 0x20), start, size)
         }
         Shake256.leave();
-        if (!ok) {
-            assembly {
-                keyData := 0x60
-            }
-            return (false, keyData);
-        }
         assembly {
             mstore(0x40, add(keyData, add(0x20, size)))
         }
     }
 
+    /// Saves the workspace (Shake256.enter) and writes the round constants once for every hash
+    /// until Shake256.leave.
+    function enter(uint256 logn) private pure {
+        Shake256.enter(workspaceEnd(1 << logn));
+        Shake256.loadConstants();
+    }
+
     // ---- Shapes ---------------------------------------------------------------------------------
+
+    /// The checks `verify` makes before any hashing: key, context and signature shapes.
+    function verifyShape(uint256 logn, bytes calldata publicKey, bytes calldata context, bytes calldata signature)
+        internal
+        pure
+        returns (bool)
+    {
+        return keyShape(logn, publicKey) && context.length <= CONTEXT_SIZE_MAX && signatureShape(logn, signature);
+    }
+
+    /// As `verifyShape`, for `verifyWithKeyData`.
+    function verifyWithKeyDataShape(uint256 logn, address keyData, bytes calldata context, bytes calldata signature)
+        internal
+        view
+        returns (bool)
+    {
+        return keyDataShape(logn, keyData) && context.length <= CONTEXT_SIZE_MAX && signatureShape(logn, signature);
+    }
 
     function keyShape(uint256 logn, bytes calldata publicKey) internal pure returns (bool ok) {
         uint256 size = publicKeySize(logn);
@@ -345,9 +367,9 @@ library FNDSACore {
         assembly {
             calldatacopy(buffer, publicKey.offset, length)
         }
-        Shake256.init();
+        Shake256.reset();
         Shake256.absorb(buffer, Shake256.pad(buffer, length));
-        Shake256.squeeze(hashedKey(1 << logn));
+        Shake256.squeeze64(hashedKey(1 << logn));
     }
 
     // ---- mu ---------------------------------------------------------------------------------
@@ -396,9 +418,9 @@ library FNDSACore {
             default { mstore(destination, source) }
             total := add(total, length)
         }
-        Shake256.init();
+        Shake256.reset();
         Shake256.absorb(buffer, Shake256.pad(buffer, total));
-        Shake256.squeeze(MU);
+        Shake256.squeeze64(MU);
     }
 
     // ---- Signature --------------------------------------------------------------------------
@@ -565,7 +587,7 @@ library FNDSACore {
             calldatacopy(BLOCK, add(signature.offset, 1), NONCE_SIZE)
             mcopy(add(BLOCK, NONCE_SIZE), MU, MU_SIZE)
         }
-        Shake256.init();
+        Shake256.reset();
         Shake256.pad(BLOCK, NONCE_SIZE + MU_SIZE);
         Shake256.xorBlock(BLOCK);
         Shake256.permute();
@@ -761,8 +783,8 @@ library FNDSACore {
                         let a := mload(pointer)
                         let b := mload(add(pointer, quarter))
                         let x := mul(sub(add(b, bound), a), and(shr(224, twiddles), 0xffff))
+                        a := add(a, b)
                         b := sub(x, mul(and(shr(40, mul(x, BARRETT)), MASK_24), Q))
-                        a := add(a, mload(add(pointer, quarter)))
                         let c := mload(add(pointer, shl(1, quarter)))
                         let d := mload(add(pointer, mul(3, quarter)))
                         x := mul(sub(add(d, bound), c), shr(240, twiddles))
@@ -784,9 +806,10 @@ library FNDSACore {
 
     /// s1 = c - s2 h: every centred coefficient within 840, s2 nonzero, and |s1|^2 + |s2|^2 at most
     /// normBound (mq.squaredNormBounded and verifyMu). Four lanes at a time: offset by n q (above
-    /// every lane of the inverse NTT's output), reduced (Barrett, then two conditional subtractions
-    /// of q), folded to |s1| (q - r above (q - 1) / 2), checked against 840 through bit 32, and
-    /// squared and summed at once as the top lane of the product with the lane-reversed word.
+    /// every lane of the inverse NTT's output), reduced (Barrett, at most q for a lane below
+    /// (n + 1) q < 2^40 / 1820 as 2^40 = BARRETT q + 1820, then one conditional subtraction of q),
+    /// folded to |s1| (q - r above (q - 1) / 2), checked against 840 through bit 32, and squared
+    /// and summed at once as the top lane of the product with the lane-reversed word.
     function normAccepts(uint256 logn, uint256 normS2) internal pure returns (bool accepted) {
         uint256 n = 1 << logn;
         uint256 c = target(n);
@@ -799,17 +822,7 @@ library FNDSACore {
             for { let w := 0 } lt(w, shl(3, n)) { w := add(w, 0x20) } {
                 let x := sub(add(mload(add(c, w)), offset), mload(add(product, w)))
                 x := sub(x, mul(and(shr(40, mul(x, BARRETT)), MASK_24), Q))
-                // Lanes at least q (bit 32 of r + 2^32 - q), twice.
-                x := sub(
-                    x,
-                    mul(
-                        and(
-                            shr(32, add(x, 0x00000000ffffcfff00000000ffffcfff00000000ffffcfff00000000ffffcfff)),
-                            LANE_ONES
-                        ),
-                        Q
-                    )
-                )
+                // Lanes equal to q (bit 32 of r + 2^32 - q).
                 x := sub(
                     x,
                     mul(

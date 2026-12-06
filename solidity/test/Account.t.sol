@@ -22,13 +22,20 @@ contract AccountTest is Cases {
 
     function check(uint256 logn, FNDSAVerifier verifier) internal {
         bytes32 hash = keccak256("transfer 1 ether");
-        (bytes memory key, bytes memory signature) =
-            oracleSign(logn, keccak256(abi.encode("account", logn)), "", hex"00", abi.encodePacked(hash));
+        bytes32 seed = keccak256(abi.encode("account", logn));
+        (bytes memory key, bytes memory bare) = oracleSign(logn, seed, "", hex"00", abi.encodePacked(hash));
         FNDSAAccount account = new FNDSAAccount(verifier, key);
+        FNDSAAccount other = new FNDSAAccount(verifier, key);
+        assertEq(account.domain(), abi.encodePacked(block.chainid, address(account)), "domain");
+        (, bytes memory signature) = oracleSign(logn, seed, account.domain(), hex"00", abi.encodePacked(hash));
         assertTrue(account.isValidSignature(hash, signature) == MAGIC_VALUE, "valid");
         assertTrue(account.isValidSignature(keccak256("transfer 2 ether"), signature) == INVALID, "other hash");
         assertTrue(account.isValidSignature(hash, flip(signature, 8 * 100)) == INVALID, "altered signature");
         assertTrue(account.isValidSignature(hash, "") == INVALID, "empty signature");
-        assertTrue(verifier.verify(key, hash, signature) == 0x024ad318, "ERC-7913, encoded key");
+        assertTrue(other.isValidSignature(hash, signature) == INVALID, "other account, same key");
+        assertTrue(account.isValidSignature(hash, bare) == INVALID, "empty context");
+        vm.chainId(block.chainid + 1);
+        assertTrue(account.isValidSignature(hash, signature) == INVALID, "other chain");
+        assertTrue(verifier.verify(key, hash, bare) == 0x024ad318, "ERC-7913, encoded key");
     }
 }
