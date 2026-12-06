@@ -48,13 +48,18 @@ inline fn signMask(x: i64) u64 {
     return @bitCast(x >> 63);
 }
 
-/// Two's complement negation of the limbs when `negative` is all ones.
-fn negate(a: []u64, negative: u64) void {
-    var carry = negative & 1;
-    for (a) |*limb| {
-        const z = (limb.* ^ (negative & limb_mask)) + carry;
-        limb.* = z & limb_mask;
-        carry = z >> limb_bits;
+/// Two's complement negation of the limbs of a and of b when their masks are all ones, as two
+/// independent chains.
+fn negate(a: []u64, b: []u64, negative_a: u64, negative_b: u64) void {
+    var carry_a = negative_a & 1;
+    var carry_b = negative_b & 1;
+    for (a, b) |*aw, *bw| {
+        const za = (aw.* ^ (negative_a & limb_mask)) + carry_a;
+        const zb = (bw.* ^ (negative_b & limb_mask)) + carry_b;
+        aw.* = za & limb_mask;
+        bw.* = zb & limb_mask;
+        carry_a = za >> limb_bits;
+        carry_b = zb >> limb_bits;
     }
 }
 
@@ -65,8 +70,10 @@ fn linearDivide(a: []u64, b: []u64, f: Factors) [2]u64 {
     var carry_a: i128 = 0;
     var carry_b: i128 = 0;
     for (a, b, 0..) |aw, bw, index| {
-        const za = @as(i128, aw) * f.xa + @as(i128, bw) * f.xb + carry_a;
-        const zb = @as(i128, aw) * f.ya + @as(i128, bw) * f.yb + carry_b;
+        const sa: i128 = @as(i64, @bitCast(aw));
+        const sb: i128 = @as(i64, @bitCast(bw));
+        const za = sa * f.xa + sb * f.xb + carry_a;
+        const zb = sa * f.ya + sb * f.yb + carry_b;
         if (index > 0) {
             a[index - 1] = @as(u64, @truncate(@as(u128, @bitCast(za)))) & limb_mask;
             b[index - 1] = @as(u64, @truncate(@as(u128, @bitCast(zb)))) & limb_mask;
@@ -80,28 +87,33 @@ fn linearDivide(a: []u64, b: []u64, f: Factors) [2]u64 {
     b[b.len - 1] = @as(u64, @bitCast(top_b)) & limb_mask;
     const negative_a = signMask(top_a);
     const negative_b = signMask(top_b);
-    negate(a, negative_a);
-    negate(b, negative_b);
+    negate(a, b, negative_a, negative_b);
     return .{ negative_a, negative_b };
 }
 
-/// Bring a value of (-m, 2m), whose top limb holds the full signed high part, back into [0, m).
-fn finishModular(a: []u64, m: []const u64) void {
+/// Bring values of (-m, 2m), whose top limbs hold the full signed high parts, back into [0, m):
+/// a and b together, two independent chains of borrows and carries.
+/// borrow_a and borrow_b are those of a - m and b - m below the top limb.
+fn finishModular(a: []u64, b: []u64, m: []const u64, borrow_a: u64, borrow_b: u64) void {
     const top = a.len - 1;
-    const negative = signMask(@bitCast(a[top]));
-    var borrow: u64 = 0;
-    for (a[0..top], m[0..top]) |aw, mw| borrow = (aw -% mw -% borrow) >> 63;
-    const at_least_m: u64 = @intFromBool(a[top] >= m[top] + borrow);
-    const subtract = ~negative & (0 -% at_least_m);
-    var carry: i64 = 0;
-    for (a[0..top], m[0..top]) |*aw, mw| {
-        const delta: i64 = @as(i64, @bitCast(mw & negative)) - @as(i64, @bitCast(mw & subtract));
-        const z = @as(i64, @bitCast(aw.*)) + delta + carry;
-        aw.* = @as(u64, @bitCast(z)) & limb_mask;
-        carry = z >> limb_bits;
+    const negative_a = signMask(@bitCast(a[top]));
+    const negative_b = signMask(@bitCast(b[top]));
+    const subtract_a = ~negative_a & (0 -% @as(u64, @intFromBool(a[top] >= m[top] + borrow_a)));
+    const subtract_b = ~negative_b & (0 -% @as(u64, @intFromBool(b[top] >= m[top] + borrow_b)));
+    var carry_a: i64 = 0;
+    var carry_b: i64 = 0;
+    for (a[0..top], b[0..top], m[0..top]) |*aw, *bw, mw| {
+        const delta_a: i64 = @as(i64, @bitCast(mw & negative_a)) - @as(i64, @bitCast(mw & subtract_a));
+        const delta_b: i64 = @as(i64, @bitCast(mw & negative_b)) - @as(i64, @bitCast(mw & subtract_b));
+        const za = @as(i64, @bitCast(aw.*)) + delta_a + carry_a;
+        const zb = @as(i64, @bitCast(bw.*)) + delta_b + carry_b;
+        aw.* = @as(u64, @bitCast(za)) & limb_mask;
+        bw.* = @as(u64, @bitCast(zb)) & limb_mask;
+        carry_a = za >> limb_bits;
+        carry_b = zb >> limb_bits;
     }
-    const top_delta = (m[top] & negative) -% (m[top] & subtract);
-    a[top] = a[top] +% top_delta +% @as(u64, @bitCast(carry));
+    a[top] = a[top] +% ((m[top] & negative_a) -% (m[top] & subtract_a)) +% @as(u64, @bitCast(carry_a));
+    b[top] = b[top] +% ((m[top] & negative_b) -% (m[top] & subtract_b)) +% @as(u64, @bitCast(carry_b));
 }
 
 /// (a*xa + b*xb) / 2^62 and (a*ya + b*yb) / 2^62 modulo m, into a and b, for a, b in [0, m).
@@ -115,23 +127,30 @@ fn linearModular(a: []u64, b: []u64, m: []const u64, m_inverse: u64, f: Factors)
     const fb: u64 = ((a[0] *% ya +% b[0] *% yb) *% m_inverse) & limb_mask;
     var carry_a: i128 = 0;
     var carry_b: i128 = 0;
+    // The borrows of a - m and b - m below the top limb, as the limbs come out.
+    var borrow_a: u64 = 0;
+    var borrow_b: u64 = 0;
     for (0..a.len) |index| {
-        const aw: i128 = a[index];
-        const bw: i128 = b[index];
-        const mw: i128 = m[index];
-        const za = aw * f.xa + bw * f.xb + mw * fa + carry_a;
-        const zb = aw * f.ya + bw * f.yb + mw * fb + carry_b;
+        // Limbs below 2^62, as i64: the products are the signed 64 x 64 -> 128-bit ones.
+        const aw: i128 = @as(i64, @bitCast(a[index]));
+        const bw: i128 = @as(i64, @bitCast(b[index]));
+        const mw: i128 = @as(i64, @bitCast(m[index]));
+        const za = aw * f.xa + bw * f.xb + mw * @as(i64, @bitCast(fa)) + carry_a;
+        const zb = aw * f.ya + bw * f.yb + mw * @as(i64, @bitCast(fb)) + carry_b;
         if (index > 0) {
-            a[index - 1] = @as(u64, @truncate(@as(u128, @bitCast(za)))) & limb_mask;
-            b[index - 1] = @as(u64, @truncate(@as(u128, @bitCast(zb)))) & limb_mask;
+            const low_a = @as(u64, @truncate(@as(u128, @bitCast(za)))) & limb_mask;
+            const low_b = @as(u64, @truncate(@as(u128, @bitCast(zb)))) & limb_mask;
+            a[index - 1] = low_a;
+            b[index - 1] = low_b;
+            borrow_a = (low_a -% m[index - 1] -% borrow_a) >> 63;
+            borrow_b = (low_b -% m[index - 1] -% borrow_b) >> 63;
         }
         carry_a = za >> limb_bits;
         carry_b = zb >> limb_bits;
     }
     a[a.len - 1] = @truncate(@as(u128, @bitCast(carry_a)));
     b[b.len - 1] = @truncate(@as(u128, @bitCast(carry_b)));
-    finishModular(a, m);
-    finishModular(b, m);
+    finishModular(a, b, m, borrow_a, borrow_b);
 }
 
 const Approximation = struct { a: u128, b: u128 };
