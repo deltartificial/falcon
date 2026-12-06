@@ -45,6 +45,46 @@ pub fn modSmallUnsigned(d: []const u32, len: usize, stride: usize, p: u32, p0i: 
     return x;
 }
 
+/// Lanes for modSmallUnsignedInterleaved: two vectors of mp.lanes.
+const interleaved_lanes = 2 * mp.lanes;
+
+/// modSmallUnsigned of the `width` integers whose words are interleaved in d (word j of integer
+/// c at d[j * width + c]), for width 2 or 4. Each lane of a 16-lane vector runs its own Horner
+/// chain over every (16 / width)-th word of one integer; the chains are then joined per integer.
+/// Every step is exact modulo p with results in [0, p), so the value is the one of the scalar
+/// form.
+pub fn modSmallUnsignedInterleaved(comptime width: usize, d: []const u32, len: usize, p: u32, p0i: u32, r2: u32) @Vector(width, u32) {
+    comptime std.debug.assert(width == 2 or width == 4);
+    const per_block = interleaved_lanes / width;
+    const Lanes = @Vector(interleaved_lanes, u32);
+    const z = mp.half(r2, p);
+    var z_block = z;
+    for (0..std.math.log2_int(usize, per_block)) |_| z_block = mp.mmul(z_block, z_block, p, p0i);
+    const blocks = len / per_block;
+    var sums: Lanes = @splat(0);
+    // The words above the last whole block start the chains of offset 0.
+    inline for (0..width) |c| sums[c] = hornerWords(0, d[c..], blocks * per_block, len, width, z, p, p0i);
+    const modulus: Lanes = @splat(p);
+    var block = blocks;
+    while (block > 0) {
+        block -= 1;
+        const words: Lanes = d[block * interleaved_lanes ..][0..interleaved_lanes].*;
+        sums = mp.mmulOf(interleaved_lanes, sums, @splat(z_block), modulus, @splat(p0i));
+        sums = mp.addOf(interleaved_lanes, sums, mp.subOf(interleaved_lanes, words, modulus, modulus), modulus);
+    }
+    var result: @Vector(width, u32) = undefined;
+    inline for (0..width) |c| {
+        var x: u32 = sums[(per_block - 1) * width + c];
+        var offset: usize = per_block - 1;
+        while (offset > 0) {
+            offset -= 1;
+            x = mp.add(mp.mmul(x, z, p, p0i), sums[offset * width + c], p);
+        }
+        result[c] = x;
+    }
+    return result;
+}
+
 /// Horner from word `end - 1` down to word `start`, continuing from x.
 fn hornerWords(initial: u32, d: []const u32, start: usize, end: usize, stride: usize, z: u32, p: u32, p0i: u32) u32 {
     var x = initial;
@@ -91,6 +131,19 @@ pub fn modSmallSignedRow(out: []u32, d: []const u32, len: usize, stride: usize, 
             const negative = @as(mp.Lanes, @splat(0)) -% (top >> @splat(30));
             out[j..][0..mp.lanes].* = mp.subLanes(r, @as(mp.Lanes, @splat(rx)) & negative, @splat(p));
         }
+    }
+    if (len > 0 and j == 0 and stride == out.len and (out.len == 2 or out.len == 4)) {
+        switch (out.len) {
+            inline 2, 4 => |width| {
+                const Words = @Vector(width, u32);
+                const r = modSmallUnsignedInterleaved(width, d, len, p, p0i, r2);
+                const top: Words = d[stride * (len - 1) ..][0..width].*;
+                const negative = @as(Words, @splat(0)) -% (top >> @splat(30));
+                out[0..width].* = mp.subOf(width, r, @as(Words, @splat(rx)) & negative, @splat(p));
+            },
+            else => unreachable,
+        }
+        return;
     }
     while (j < out.len) : (j += 1) out[j] = modSmallSigned(d[j..], len, stride, p, p0i, r2, rx);
 }
@@ -143,6 +196,8 @@ fn rebuildLanes(comptime width: usize, xq: []u32, i: usize, n: usize, prime: mp.
     var xr: Words = undefined;
     if (width >= mp.lanes) {
         xr = modSmallUnsignedLanes(width, xq, i, n, prime.p, prime.p0i, prime.r2);
+    } else if (width == n) {
+        xr = modSmallUnsignedInterleaved(width, xq, i, prime.p, prime.p0i, prime.r2);
     } else {
         inline for (0..width) |lane| xr[lane] = modSmallUnsigned(xq[lane..], i, n, prime.p, prime.p0i, prime.r2);
     }
@@ -472,4 +527,28 @@ test "bezout of small coprime values" {
     const y = [_]u32{51};
     try std.testing.expectEqual(@as(u32, 0xFFFFFFFF), bezout(&u, &v, &x, &y, &tmp));
     try std.testing.expectEqual(@as(i64, 1), @as(i64, x[0]) * u[0] - @as(i64, y[0]) * v[0]);
+}
+
+test "the interleaved residue matches the scalar one for every length" {
+    var prng = std.Random.DefaultPrng.init(13);
+    const random = prng.random();
+    var words: [4 * 320]u32 = undefined;
+    for ([_]usize{ 0, 1, 2, 5 }) |prime_index| {
+        const prime = mp.primes[prime_index];
+        inline for (.{ 2, 4 }) |width| {
+            for (0..321) |len| {
+                for (words[0 .. width * len], 0..) |*word, index| word.* = switch (index % 7) {
+                    0 => word_mask,
+                    1 => 0,
+                    2 => prime.p + @as(u32, @intCast(index % 3)),
+                    else => random.int(u32) & word_mask,
+                };
+                const got = modSmallUnsignedInterleaved(width, &words, len, prime.p, prime.p0i, prime.r2);
+                for (0..width) |c| {
+                    const expected = modSmallUnsigned(words[c..], len, width, prime.p, prime.p0i, prime.r2);
+                    try std.testing.expectEqual(expected, got[c]);
+                }
+            }
+        }
+    }
 }
