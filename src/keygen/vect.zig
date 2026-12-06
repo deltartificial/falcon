@@ -18,24 +18,30 @@ pub fn fft(logn: u32, f: []Fxr) void {
     var m: usize = 2;
     while (m <= hn) : (m <<= 1) {
         const ht = t >> 1;
-        var j0: usize = 0;
-        for (0..m >> 1) |i| {
-            const s = fxp.fftRoot(m + i);
-            for (j0..j0 + ht) |j| {
-                const x = Fxc{ .re = re[j], .im = im[j] };
-                const y = Fxc{ .re = re[j + ht], .im = im[j + ht] };
-                const z = s.mul(y);
-                const w1 = x.add(z);
-                const w2 = x.sub(z);
-                re[j] = w1.re;
-                im[j] = w1.im;
-                re[j + ht] = w2.re;
-                im[j + ht] = w2.im;
-            }
-            j0 += t;
+        switch (ht) {
+            // The last stages, whose groups of butterflies are too short for a loop each.
+            inline 1, 2 => |width| for (0..m >> 1) |i| {
+                inline for (0..width) |offset| forwardButterfly(re, im, i * 2 * width + offset, width, fxp.fftRoot(m + i));
+            },
+            else => for (0..m >> 1) |i| {
+                const s = fxp.fftRoot(m + i);
+                for (i * t..i * t + ht) |j| forwardButterfly(re, im, j, ht, s);
+            },
         }
         t = ht;
     }
+}
+
+inline fn forwardButterfly(re: []Fxr, im: []Fxr, j: usize, ht: usize, s: Fxc) void {
+    const x = Fxc{ .re = re[j], .im = im[j] };
+    const y = Fxc{ .re = re[j + ht], .im = im[j + ht] };
+    const z = s.mul(y);
+    const w1 = x.add(z);
+    const w2 = x.sub(z);
+    re[j] = w1.re;
+    im[j] = w1.im;
+    re[j + ht] = w2.re;
+    im[j + ht] = w2.im;
 }
 
 pub fn inverseFft(logn: u32, f: []Fxr) void {
@@ -47,23 +53,28 @@ pub fn inverseFft(logn: u32, f: []Fxr) void {
     var m = hn;
     while (m >= 2) : (m >>= 1) {
         const t = ht << 1;
-        var j0: usize = 0;
-        for (0..m >> 1) |i| {
-            const s = fxp.fftRoot(m + i).conj();
-            for (j0..j0 + ht) |j| {
-                const x = Fxc{ .re = re[j], .im = im[j] };
-                const y = Fxc{ .re = re[j + ht], .im = im[j + ht] };
-                const z1 = x.add(y).half();
-                const z2 = s.mul(x.sub(y).half());
-                re[j] = z1.re;
-                im[j] = z1.im;
-                re[j + ht] = z2.re;
-                im[j + ht] = z2.im;
-            }
-            j0 += t;
+        switch (ht) {
+            inline 1, 2 => |width| for (0..m >> 1) |i| {
+                inline for (0..width) |offset| inverseButterfly(re, im, i * 2 * width + offset, width, fxp.fftRoot(m + i).conj());
+            },
+            else => for (0..m >> 1) |i| {
+                const s = fxp.fftRoot(m + i).conj();
+                for (i * t..i * t + ht) |j| inverseButterfly(re, im, j, ht, s);
+            },
         }
         ht = t;
     }
+}
+
+inline fn inverseButterfly(re: []Fxr, im: []Fxr, j: usize, ht: usize, s: Fxc) void {
+    const x = Fxc{ .re = re[j], .im = im[j] };
+    const y = Fxc{ .re = re[j + ht], .im = im[j + ht] };
+    const z1 = x.add(y).half();
+    const z2 = s.mul(x.sub(y).half());
+    re[j] = z1.re;
+    im[j] = z1.im;
+    re[j + ht] = z2.re;
+    im[j + ht] = z2.im;
 }
 
 pub fn fromSmall(logn: u32, d: []Fxr, f: []const i8) void {
