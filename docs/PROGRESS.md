@@ -49,11 +49,12 @@ each merged into main once its CI is green, with output always byte-identical to
 | Before #42 (README of #41) | 1,106 | 118 | 4.8 | 5,584 | 235 | 9.3 |
 | Main after #61 | ~660 | ~112 | ~4.6 | ~2,610 | ~224 | ~9.1 |
 | Main after #62 | | ~107.5 | | ~2,590 | ~216 | ~8.7 |
+| Main after #66 (bench, mean) | ~641 | ~105 | ~4.5 | ~2,656 | ~210 | ~8.7 |
 | Owner's M4 Pro figures | 1,600 | 102 | 6.2 | 8,100 | 203 | 12 |
 | fn-dsa 0.4.0 (reference) | 3,135 | 154 | 17.1 | 16,471 | 305 | 33.5 |
 
-The README and docs/COMPARE.md were last updated in #58 (main at 6101e65); #59 to #62 came
-after.
+The README table was updated after #66 (machine under load from other apps, so keygen is a
+little high); docs/COMPARE.md was last updated in #58 (main at 6101e65).
 
 ## What was merged (#42 to #66)
 
@@ -119,6 +120,9 @@ after.
   against the fixed-point computation of the reference, so a decision could differ.
 - Reordering candidate checks in keygen: already cheapest first; g is drawn only when f is
   invertible, so the order of draws cannot change.
+- Bezout linear passes: factors hoisted out of the loop and the previous m limb kept in a
+  register (neutral); products split at bit 62 with `extr` so that carries are i64 sums with
+  no flags (exact, but +2.9 % keygen: 61 instructions per limb instead of 51).
 
 ## What is left, by expected value
 
@@ -131,10 +135,12 @@ NTTs ~13 %, Keccak ~7 %, CRT ~4 %):
 1. Bezout (deepest level, ~2.6 calls per key, ~220 µs each for 207-word operands; with every
    part noinline: linearModular 4.7 % of keygen, linearDivide 3.5 %, reductionFactors 3.1 %,
    approximate 2.3 %, finishModular 2.0 %, quotientOfProduct 0.9 %). Per pass:
-   linearModular ~430 ns (13 cycles per limb, though 2 umulh per cycle would allow ~6:
-   the bottleneck is not understood yet; try hand-written asm), linearDivide ~300 ns,
+   linearModular ~470 ns (~14 cycles per limb), linearDivide ~340 ns (~11 cycles per limb).
+   Not bound by the multiplier (2 mul or smulh per cycle) nor by flags: on M1 Max, a loop
+   mixing multiplies with other integer ops sustains only ~3.4 integer ops per cycle (plain
+   adds alone ~5), and `extr` issues once per cycle: only fewer instructions per limb help.
    reductionFactors ~200 ns (62 dependent steps on 128-bit approximations, ~11 cycles each),
-   approximate ~160 ns. Ideas: asm for linearModular; reductionFactors with flag-driven
+   approximate ~160 ns. Ideas: asm for linearModular with fewer instructions than LLVM's 51 per limb; reductionFactors with flag-driven
    `csel` on both differences in asm; a subquadratic product of pass matrices
    (larger change).
 2. Degree-2 convolution in reduceF at depth 9 (~12 % of keygen as convolutionOfDegree(2)): pass 1 on 2-lane vectors, pass 2 two serial carry
