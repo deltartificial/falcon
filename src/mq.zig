@@ -204,8 +204,48 @@ inline fn halfLanes(x: Lanes) Lanes {
     return (x + ((@as(Lanes, @splat(0)) -% (x & one)) & modulus_lanes)) >> @splat(1);
 }
 
-/// x * s * 2^-16 mod q in [1, q], for x, s in [1, q] and prime = s * (-1/q) mod 2^16.
+const SignedLanes = @Vector(lanes, i16);
+const SignedWideLanes = @Vector(lanes, i32);
+
+const Half = @Vector(8, i16);
+
+/// The high half of 2 * a * b, by lane: SQDMULH.
+inline fn doubledHigh(a: Half, b: Half) Half {
+    return asm ("sqdmulh %[r].8h, %[a].8h, %[b].8h"
+        : [r] "=w" (-> Half),
+        : [a] "w" (a),
+          [b] "w" (b),
+    );
+}
+
+/// x * s * 2^-16 mod q in [1, q], for x, s in [1, q] and prime = s * (-1/q) mod 2^16: with
+/// m = -x * prime = x * s / q mod 2^16, x * s - m * q is a multiple of 2^16, and its quotient
+/// is in (-q, q): half the difference of the doubled high halves.
 inline fn multiplyLanes(x: Lanes, s: Lanes, prime: Lanes) Lanes {
+    if (comptime @import("builtin").cpu.arch != .aarch64) return multiplyLanesWide(x, s, prime);
+    const m: SignedLanes = @bitCast(@as(Lanes, @splat(0)) -% (x *% prime));
+    const xs: SignedLanes = @bitCast(x);
+    const ss: SignedLanes = @bitCast(s);
+    const modulus: Half = @splat(q);
+    const low_mask = [8]i32{ 0, 1, 2, 3, 4, 5, 6, 7 };
+    const high_mask = [8]i32{ 8, 9, 10, 11, 12, 13, 14, 15 };
+    const joined_mask = [lanes]i32{ 0, 1, 2, 3, 4, 5, 6, 7, -1, -2, -3, -4, -5, -6, -7, -8 };
+    const low = halfProduct(@shuffle(i16, xs, undefined, low_mask), @shuffle(i16, ss, undefined, low_mask), @shuffle(i16, m, undefined, low_mask), modulus);
+    const high = halfProduct(@shuffle(i16, xs, undefined, high_mask), @shuffle(i16, ss, undefined, high_mask), @shuffle(i16, m, undefined, high_mask), modulus);
+    const r: SignedLanes = @shuffle(i16, low, high, joined_mask);
+    const lifted = r +% @select(i16, r <= @as(SignedLanes, @splat(0)), @as(SignedLanes, @splat(q)), @as(SignedLanes, @splat(0)));
+    return @bitCast(lifted);
+}
+
+/// (x * s - m * q) / 2^16 on eight lanes, for x * s = m * q mod 2^16.
+inline fn halfProduct(x: Half, s: Half, m: Half, modulus: Half) Half {
+    const t = doubledHigh(x, s);
+    const u = doubledHigh(m, modulus);
+    // |t| < 2^13 and |u| < 2^14: the difference fits, and it is even.
+    return (t -% u) >> @splat(1);
+}
+
+inline fn multiplyLanesWide(x: Lanes, s: Lanes, prime: Lanes) Lanes {
     const m = x *% prime;
     const t = @as(Wide, x) * @as(Wide, s) + @as(Wide, m) * @as(Wide, @splat(q));
     const u: Lanes = @truncate(t >> @splat(montgomery_factor));
