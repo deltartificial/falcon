@@ -143,12 +143,12 @@ Consumers (every verdict must match; an error or exception is a rejection):
 * Zig: `zig build test` (`src/verify.zig`), every degree;
 * C ABI: `zig build test-ffi` (`tests/ffi/test_formal.c`, static and shared library): logn 9 and
   10 as the model; every case of the other degrees rejected (the ABI decodes no such key);
-* Rust (`bindings/rust/falcon/tests/formal.rs`, also through `verify_batch`, and the `fn-dsa`
+* Rust (`bindings/rust/zig-fn-dsa/tests/formal.rs`, also through `verify_batch`, and the `fn-dsa`
   reference crate on the cases where the model returns no error, the crate asserting on those), Go
   (`bindings/go/formal_test.go`), Python (`bindings/python/tests/test_formal.py`, also
   `verify_batch`), Node/WebAssembly (`bindings/node/test/formal.test.js`), Java
   (`bindings/java/falcon/src/test/java/falcon/FormalTest.java`; the Kotlin API wraps it), Swift
-  (`bindings/swift/Tests/FalconTests/FormalTests.swift`), Ruby (`bindings/ruby/test/test_formal.rb`),
+  (`bindings/swift/Tests/FnDsaTests/FormalTests.swift`), Ruby (`bindings/ruby/test/test_formal.rb`),
   .NET (`bindings/dotnet/Falcon.Tests/FormalTests.cs`): logn 9 and 10;
 * Solidity: `solidity/test/FormalVectors.t.sol`, logn 9 (`FNDSA512`) and 10 (`FNDSA1024`)
   through `verify`, `verifyPrehashed` and `verifyMu`, against the `evm` column.

@@ -11,21 +11,21 @@ let native = String(#filePath.dropLast("Package.swift".count)) + ".native/lib"
 let xcframework = ProcessInfo.processInfo.environment["FALCON_XCFRAMEWORK"] == "1"
 
 let package = Package(
-    name: "Falcon",
+    name: "FnDsa",
     platforms: [.macOS(.v13), .iOS(.v14)],
-    products: [.library(name: "Falcon", targets: ["Falcon"])],
+    products: [.library(name: "FnDsa", targets: ["FnDsa"])],
     targets: (xcframework ? [] : [
-        .executableTarget(name: "falcon-bench", dependencies: ["Falcon"], path: "Sources/FalconBench"),
+        .executableTarget(name: "falcon-bench", dependencies: ["FnDsa"], path: "Sources/FalconBench"),
     ]) + [
         xcframework ? .binaryTarget(name: "CFalcon", path: "CFalcon.xcframework") : .systemLibrary(name: "CFalcon"),
         .target(
-            name: "Falcon",
+            name: "FnDsa",
             dependencies: ["CFalcon"],
             linkerSettings: (xcframework ? [] : [.unsafeFlags(["-L", native])]) + [
                 .linkedLibrary("pthread", .when(platforms: [.linux])),
                 .linkedLibrary("m", .when(platforms: [.linux])),
             ]
         ),
-        .testTarget(name: "FalconTests", dependencies: ["Falcon"]),
+        .testTarget(name: "FnDsaTests", dependencies: ["FnDsa"]),
     ]
 )

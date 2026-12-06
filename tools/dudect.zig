@@ -12,7 +12,7 @@
 //! `--control` adds a deliberate key-dependent delay after each signature (a loop over |f[0]|), to
 //! show that the harness detects a leak of that size.
 const std = @import("std");
-const falcon = @import("falcon");
+const falcon = @import("fn_dsa");
 
 const pool_size: usize = 32;
 const crop_count: usize = 32;

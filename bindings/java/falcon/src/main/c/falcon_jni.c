@@ -4,7 +4,7 @@
 #include <jni.h>
 #include <stdlib.h>
 
-#include "falcon.h"
+#include "fn_dsa.h"
 
 #define STORAGE(buffer) (*env)->GetDirectBufferAddress(env, (buffer))
 #define STORAGE_LEN(buffer) ((size_t)(*env)->GetDirectBufferCapacity(env, (buffer)))

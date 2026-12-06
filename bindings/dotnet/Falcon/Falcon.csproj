@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <PackageId>FnDsa</PackageId>
-    <!-- Not Falcon.dll: on a case-insensitive file system it would shadow the native falcon.dll. -->
+    <!-- Not Falcon.dll: on a case-insensitive file system it would shadow the native fndsa.dll. -->
     <AssemblyName>FnDsa</AssemblyName>
     <Version>0.0.1</Version>
     <Description>FN-DSA (Falcon) signatures over the C ABI of the Zig library</Description>
@@ -9,7 +9,7 @@
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <NoWarn>$(NoWarn);CS1591</NoWarn>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <RepositoryUrl>https://github.com/deltartificial/falcon</RepositoryUrl>
+    <RepositoryUrl>https://github.com/deltartificial/zig-fn-dsa</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
     <PackageLicenseExpression>MIT OR Apache-2.0</PackageLicenseExpression>
   </PropertyGroup>
@@ -20,9 +20,9 @@
   <PropertyGroup>
     <FalconRoot>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..', '..', '..'))</FalconRoot>
     <FalconRid Condition="'$(FalconRid)' == ''">$(NETCoreSdkRuntimeIdentifier)</FalconRid>
-    <FalconNativeName Condition="$([MSBuild]::IsOSPlatform('Windows'))">falcon.dll</FalconNativeName>
-    <FalconNativeName Condition="$([MSBuild]::IsOSPlatform('OSX'))">libfalcon.dylib</FalconNativeName>
-    <FalconNativeName Condition="'$(FalconNativeName)' == ''">libfalcon.so</FalconNativeName>
+    <FalconNativeName Condition="$([MSBuild]::IsOSPlatform('Windows'))">fndsa.dll</FalconNativeName>
+    <FalconNativeName Condition="$([MSBuild]::IsOSPlatform('OSX'))">libfndsa.dylib</FalconNativeName>
+    <FalconNativeName Condition="'$(FalconNativeName)' == ''">libfndsa.so</FalconNativeName>
     <FalconNativeDir Condition="'$(FalconNativeDir)' == '' and $([MSBuild]::IsOSPlatform('Windows'))">$(FalconRoot)zig-out/bin/</FalconNativeDir>
     <FalconNativeDir Condition="'$(FalconNativeDir)' == ''">$(FalconRoot)zig-out/lib/</FalconNativeDir>
     <FalconNativeDir>$([MSBuild]::EnsureTrailingSlash('$(FalconNativeDir)'))</FalconNativeDir>

@@ -1,6 +1,6 @@
-//! Every constant and function of `include/falcon.h` has its Rust twin, with the same value.
+//! Every constant and function of `include/fn_dsa.h` has its Rust twin, with the same value.
 
-use falcon_sys::*;
+use zig_fn_dsa_sys::*;
 use std::collections::BTreeMap;
 
 macro_rules! table {
@@ -59,7 +59,7 @@ macro_rules! functions {
 }
 
 fn header() -> String {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../include/falcon.h");
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../include/fn_dsa.h");
     std::fs::read_to_string(path).unwrap()
 }
 

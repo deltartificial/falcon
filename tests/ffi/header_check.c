@@ -1,5 +1,5 @@
 /* The header compiles alone as C99 with every warning an error. */
-#include "falcon.h"
+#include "fn_dsa.h"
 
 int header_check(void);
 

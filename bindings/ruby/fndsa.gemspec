@@ -8,7 +8,7 @@ Gem::Specification.new do |spec|
   spec.licenses = ["MIT", "Apache-2.0"]
   spec.required_ruby_version = ">= 2.6"
   spec.files = Dir["lib/**/*.rb", "lib/*.{so,dylib,dll}", "README.md"]
-  spec.homepage = "https://github.com/deltartificial/falcon"
+  spec.homepage = "https://github.com/deltartificial/zig-fn-dsa"
   spec.add_dependency "fiddle", "~> 1.0"
   # A platform gem (FALCON_GEM_PLATFORM, such as x86_64-linux-gnu) bundles the library of
   # `rake native` built for that platform; without it the gem is for this machine.

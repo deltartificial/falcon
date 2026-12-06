@@ -9,11 +9,11 @@ Linux, macOS and Windows.
 
 | Binding | From git | From a release |
 | --- | --- | --- |
-| [Rust](../bindings/rust) | `falcon = { git = "https://github.com/deltartificial/falcon" }`: `falcon-sys` builds the library with Zig | `falcon-sys-<v>.crate` carries the Zig sources (Zig still builds them); `falcon-<v>.crate` |
+| [Rust](../bindings/rust) | `falcon = { git = "https://github.com/deltartificial/zig-fn-dsa" }`: `zig-fn-dsa-sys` builds the library with Zig | `zig-fn-dsa-sys-<v>.crate` carries the Zig sources (Zig still builds them); `falcon-<v>.crate` |
 | [Go](../bindings/go) | a clone, `go generate` in `bindings/go`, then `replace` the module with it | `go get .../bindings/go@vX.Y.Z` (tag `bindings/go/vX.Y.Z`) with `-tags falcon_external` and the C archive `falcon-<v>-<target>.tar.gz` |
-| [Python](../bindings/python) | `pip install "git+https://github.com/deltartificial/falcon#subdirectory=bindings/python"` (Zig on the PATH) | `fndsa-<v>-py3-none-<platform>.whl`: manylinux 2.17 x86_64 and aarch64, macOS 11.0 x86_64 and arm64, Windows x86_64 |
-| [Node and browsers](../bindings/node) | a clone, `npm run build && npm pack` in `bindings/node`, `npm install` of the tarball | `falcon-wasm-<v>.tgz`, any platform |
-| [Java and Kotlin](../bindings/java) | `includeBuild("path/to/falcon/bindings/java")` in `settings.gradle.kts`, or `gradle publishToMavenLocal` | `falcon-java-<v>.jar` (`falcon_jni` for linux-x86_64, linux-aarch64, macos-x86_64, macos-aarch64, windows-x86_64) and `falcon-kotlin-<v>.jar` |
+| [Python](../bindings/python) | `pip install "git+https://github.com/deltartificial/zig-fn-dsa#subdirectory=bindings/python"` (Zig on the PATH) | `fndsa-<v>-py3-none-<platform>.whl`: manylinux 2.17 x86_64 and aarch64, macOS 11.0 x86_64 and arm64, Windows x86_64 |
+| [Node and browsers](../bindings/node) | a clone, `npm run build && npm pack` in `bindings/node`, `npm install` of the tarball | `fn-dsa-wasm-<v>.tgz`, any platform |
+| [Java and Kotlin](../bindings/java) | `includeBuild("path/to/falcon/bindings/java")` in `settings.gradle.kts`, or `gradle publishToMavenLocal` | `fn-dsa-java-<v>.jar` (`falcon_jni` for linux-x86_64, linux-aarch64, macos-x86_64, macos-aarch64, windows-x86_64) and `falcon-kotlin-<v>.jar` |
 | [Swift](../bindings/swift) | a clone, `bindings/swift/build-native`, then `.package(path: "path/to/falcon/bindings/swift")` | `falcon-swift-<v>.xcframework.zip`: `.binaryTarget(name: "CFalcon", url:, checksum:)` (macOS, arm64 and x86_64) under a copy of `Sources/Falcon` |
 | [Ruby](../bindings/ruby) | a clone, `rake native && gem build fndsa.gemspec` in `bindings/ruby`, `gem install` of the gem | `fndsa-<v>-<platform>.gem`: x86_64-linux-gnu, aarch64-linux-gnu, x86_64-darwin, arm64-darwin, x64-mingw-ucrt |
 | [.NET](../bindings/dotnet) | a clone, `zig build -Doptimize=ReleaseFast`, `dotnet pack bindings/dotnet/Falcon -o feed`, `dotnet add package FnDsa --source feed` | `FnDsa.<v>.nupkg` with `runtimes/{linux-x64,linux-arm64,osx-x64,osx-arm64,win-x64}/native/` |
@@ -21,11 +21,11 @@ Linux, macOS and Windows.
 
 Native builds of the bindings honour two variables: `FALCON_ZIG`, the zig binary (default `zig`,
 version in `build.zig.zon`), and `FALCON_ZIG_JOBS`, passed to zig as `-j<N>` to bound its
-concurrent jobs. They apply to `falcon-sys/build.rs`, `go generate` (`bindings/go/zigbuild.go`),
+concurrent jobs. They apply to `zig-fn-dsa-sys/build.rs`, `go generate` (`bindings/go/zigbuild.go`),
 `setup.py`, `npm run build`, the Gradle build, `bindings/swift/build-native` and `rake native`;
 the .NET project takes the library of a `zig build`.
 
-Windows: the Rust (`falcon-sys/build.rs` maps no Windows target), Go and Swift bindings are not
+Windows: the Rust (`zig-fn-dsa-sys/build.rs` maps no Windows target), Go and Swift bindings are not
 built there; the others are, from git and from a release.
 
 ## Overhead

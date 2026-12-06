@@ -1,11 +1,11 @@
 {
-  "name": "falcon-wasm",
+  "name": "fn-dsa-wasm",
   "version": "0.0.1",
   "description": "FN-DSA (Falcon) signatures: the Zig library compiled to WebAssembly",
   "license": "(MIT OR Apache-2.0)",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/deltartificial/falcon.git",
+    "url": "git+https://github.com/deltartificial/zig-fn-dsa.git",
     "directory": "bindings/node"
   },
   "type": "module",
@@ -18,7 +18,7 @@
   "files": [
     "falcon.js",
     "falcon.d.ts",
-    "wasm/falcon.wasm"
+    "wasm/fndsa.wasm"
   ],
   "engines": {
     "node": ">=20"

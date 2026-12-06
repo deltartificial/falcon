@@ -1,5 +1,5 @@
 [package]
-name = "falcon-sys"
+name = "zig-fn-dsa-sys"
 description = "Raw bindings to the C ABI of the Zig FN-DSA (Falcon) library"
 version.workspace = true
 edition.workspace = true
@@ -7,7 +7,7 @@ rust-version.workspace = true
 repository.workspace = true
 license.workspace = true
 publish.workspace = true
-links = "falcon"
+links = "fndsa"
 build = "build.rs"
 # The packaged crate carries the Zig sources in zig/ (scripts/package rust copies them there).
 include = ["Cargo.toml", "build.rs", "src/**", "tests/**", "zig/build.zig", "zig/build.zig.zon", "zig/src/**", "zig/include/**"]

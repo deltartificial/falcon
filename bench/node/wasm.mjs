@@ -1,4 +1,4 @@
-// The WebAssembly harness of docs/BENCH.md: bindings/node/falcon.js with zig-out/wasm/falcon.wasm
+// The WebAssembly harness of docs/BENCH.md: bindings/node/falcon.js with zig-out/wasm/fndsa.wasm
 // (zig build wasm). Key generation returns the encoded keys (keygenEncoded); signing and
 // verification use keys decoded once (Signer, Verifier). Single-threaded, so without batch
 // verification.
@@ -6,7 +6,7 @@ import { readFile } from 'node:fs/promises';
 import { init, keygen, keygenEncoded, Signer } from '../../bindings/node/falcon.js';
 import { main } from './harness.mjs';
 
-await init(await readFile(new URL('../../zig-out/wasm/falcon.wasm', import.meta.url)));
+await init(await readFile(new URL('../../zig-out/wasm/fndsa.wasm', import.meta.url)));
 
 main('node-wasm', {
   keygen: (logn, seed) => keygenEncoded(1 << logn, seed),

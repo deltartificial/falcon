@@ -10,7 +10,7 @@ let package = Package(
     targets: [
         .executableTarget(
             name: "bench-swift",
-            dependencies: [.product(name: "Falcon", package: "swift")],
+            dependencies: [.product(name: "FnDsa", package: "swift")],
             path: "Sources"
         ),
     ],

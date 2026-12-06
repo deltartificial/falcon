@@ -4,7 +4,7 @@
 mod common;
 
 use common::{array, fixed, shake};
-use falcon::{Degree, Falcon1024, Falcon512, HashId, KeyPair, SigningKey, VerifyingKey};
+use zig_fn_dsa::{Degree, Falcon1024, Falcon512, HashId, KeyPair, SigningKey, VerifyingKey};
 use fn_dsa::{
     sign_key_size, signature_size, vrfy_key_size, DomainContext, HashIdentifier, KeyPairGenerator,
     KeyPairGeneratorStandard, SigningKey as _, SigningKeyStandard, VerifyingKey as _,

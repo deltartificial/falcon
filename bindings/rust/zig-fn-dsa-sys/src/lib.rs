@@ -1,8 +1,8 @@
-//! Raw bindings to `include/falcon.h`, the C ABI of the Zig FN-DSA (Falcon) library.
+//! Raw bindings to `include/fn_dsa.h`, the C ABI of the Zig FN-DSA (Falcon) library.
 //!
 //! Hand-written and kept in step with the header; `tests/header.rs` checks every constant
 //! against it. See `docs/ABI.md` for the contract of each function. The safe API is the
-//! `falcon` crate.
+//! `zig-fn-dsa` crate.
 
 #![no_std]
 

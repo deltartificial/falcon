@@ -22,7 +22,7 @@ Zig emits the library as C (`zig build-obj -ofmt=c`, ReleaseSafe, x86_64-linux, 
 from `entry.zig`, the root: it pulls in the C ABI of `src/ffi.zig` and exports a few internal
 functions (the decoders and encoders of `src/codec.zig`, `hash.computeMu`). CBMC reads C, not
 machine code, so this is the closest it gets to what ships: the same compiler front end and the
-same Zig code, lowered by the C backend instead of LLVM. Going through `include/falcon.h` against
+same Zig code, lowered by the C backend instead of LLVM. Going through `include/fn_dsa.h` against
 the built library is not possible (CBMC needs source), and emitting C keeps every Zig safety check:
 
 - In ReleaseSafe, every bounds check, integer overflow check, `unreachable`, failed
@@ -101,7 +101,7 @@ ABI runs below check the full-size keys with one free group.
 
 For every combination of arguments: each buffer NULL (with any length) or a real buffer (with any
 length that fits it), storage and scratch NULL, misaligned or aligned, any `logn`, any hash
-identifier code, any context length up to 257. The status is the one `include/falcon.h`
+identifier code, any context length up to 257. The status is the one `include/fn_dsa.h`
 documents, in the order the code checks:
 
 - `falcon_signing_key_size`, `falcon_verifying_key_size`, `falcon_signature_size`: the FN-DSA-512

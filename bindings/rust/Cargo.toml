@@ -1,14 +1,14 @@
 [workspace]
-members = ["falcon-sys", "falcon"]
+members = ["zig-fn-dsa-sys", "zig-fn-dsa"]
 resolver = "2"
 
 [workspace.package]
 version = "0.0.1"
 edition = "2021"
 rust-version = "1.77"
-repository = "https://github.com/deltartificial/falcon"
+repository = "https://github.com/deltartificial/zig-fn-dsa"
 license = "MIT OR Apache-2.0"
 publish = true
 
 [workspace.dependencies]
-falcon-sys = { path = "falcon-sys", version = "=0.0.1" }
+zig-fn-dsa-sys = { path = "zig-fn-dsa-sys", version = "=0.0.1" }

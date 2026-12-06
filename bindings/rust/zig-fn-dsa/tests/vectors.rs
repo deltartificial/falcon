@@ -4,7 +4,7 @@
 mod common;
 
 use common::{array, sha3, shake, vector_path};
-use falcon::{Degree, Falcon1024, Falcon512, HashId, KeyPair, SigningKey, VerifyingKey};
+use zig_fn_dsa::{Degree, Falcon1024, Falcon512, HashId, KeyPair, SigningKey, VerifyingKey};
 use fn_dsa::{sign_key_size, signature_size};
 
 const LOGN_MIN: u32 = 2;
@@ -114,7 +114,7 @@ fn known_answers<D: Degree>() {
 
 /// Context of `index * 28` bytes, message of `1 + index * 100 + logn` bytes, pre-hashed when
 /// `index % 3 == 1`.
-fn extra_signature<D: Degree>(key: &mut SigningKey<D>, index: u32) -> falcon::Signature<D> {
+fn extra_signature<D: Degree>(key: &mut SigningKey<D>, index: u32) -> zig_fn_dsa::Signature<D> {
     let context_length = index as usize * 28;
     let message_length = 1 + index as usize * 100 + D::LOGN as usize;
     let stream = shake(

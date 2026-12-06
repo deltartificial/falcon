@@ -28,7 +28,7 @@ of `keygen` without decoding them.
 ## Library
 
 The gem loads `FALCON_LIBRARY` when set, else the library bundled in the gem's `lib/`, else the
-repository's `zig-out` build (`lib/`, or `bin/falcon.dll` on Windows):
+repository's `zig-out` build (`lib/`, or `bin/fndsa.dll` on Windows):
 
 ```sh
 zig build -Doptimize=ReleaseFast   # at the repository root
@@ -44,7 +44,7 @@ build` write a platform gem. Releases ship platform gems built that way for x86_
 aarch64-linux-gnu, x86_64-darwin, arm64-darwin and x64-mingw-ucrt (`gem install
 fndsa-<version>-<platform>.gem`), and no source gem: other platforms build from git as above.
 
-From git with Bundler, `gem "fndsa", git: "https://github.com/deltartificial/falcon", glob:
+From git with Bundler, `gem "fndsa", git: "https://github.com/deltartificial/zig-fn-dsa", glob:
 "bindings/ruby/*.gemspec"` installs the Ruby files only: build the library with `zig build
 -Doptimize=ReleaseFast` (or download a release) and point `FALCON_LIBRARY` at it.
 

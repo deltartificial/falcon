@@ -1,6 +1,6 @@
 //! The Rust harness of docs/BENCH.md: the `falcon` crate of bindings/rust.
 
-use falcon::{verify_batch, BatchItem, Degree, Falcon1024, Falcon512, HashId, KeyPair, SigningKey, VerifyingKey};
+use zig_fn_dsa::{verify_batch, BatchItem, Degree, Falcon1024, Falcon512, HashId, KeyPair, SigningKey, VerifyingKey};
 use std::hint::black_box;
 use std::process::exit;
 use std::time::Instant;

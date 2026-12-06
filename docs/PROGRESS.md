@@ -193,7 +193,7 @@ Sign (~216 µs after #62; sampler `next` ~41 %, Keccak ~20 %, FFT split/merge ~2
    the Gram matrix are gone after #65 and #66. The orthonormality
    check is ~15 % of keygen, the sampling of f and g ~8 %.
 4. The precomputed LDL tree is `ExpandedSigningKey` (#68), a separate type, because
-   `FALCON_DECODED_SIGNING_KEY_SIZE` (122,880 bytes, in include/falcon.h and every binding)
+   `FALCON_DECODED_SIGNING_KEY_SIZE` (122,880 bytes, in include/fn_dsa.h and every binding)
    leaves no room for 90 kB more in `SigningKey`. Moving the C ABI and bindings to it is the
    owner's decision. Profile along the tree (Falcon-1024): `next` 52 %, Keccak squeeze 23 %,
    split 4.3 %, merge 3 %, addProductOfDifference 2.8 %, inverse FFT 2.1 %, verifyMu 1.9 %.

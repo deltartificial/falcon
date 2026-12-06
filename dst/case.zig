@@ -1,7 +1,7 @@
 //! One simulated case: inputs drawn from the case stream, then the key, signing and rejection
 //! properties.
 const std = @import("std");
-const falcon = @import("falcon");
+const falcon = @import("fn_dsa");
 const report = @import("report.zig");
 const decoders = @import("decoders.zig");
 

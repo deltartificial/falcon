@@ -1,4 +1,4 @@
-import Falcon
+import FnDsa
 
 /-!
 # `lake exe check [VECTORS]`

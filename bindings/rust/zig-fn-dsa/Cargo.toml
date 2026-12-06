@@ -1,5 +1,5 @@
 [package]
-name = "falcon"
+name = "zig-fn-dsa"
 description = "FN-DSA (Falcon) signatures over the Zig library's C ABI"
 version.workspace = true
 edition.workspace = true
@@ -15,7 +15,7 @@ alloc = []
 rand_core = ["dep:rand_core"]
 
 [dependencies]
-falcon-sys.workspace = true
+zig-fn-dsa-sys.workspace = true
 rand_core = { version = "=0.6.4", optional = true, default-features = false }
 
 [dev-dependencies]

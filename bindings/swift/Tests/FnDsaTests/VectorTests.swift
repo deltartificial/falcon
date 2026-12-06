@@ -1,4 +1,4 @@
-import Falcon
+import FnDsa
 import Foundation
 import Testing
 
@@ -67,7 +67,7 @@ struct VectorTests {
                 let encoded = bytes(hex: row[2]), signature = Signature(bytes(hex: row[3]))
                 let key = try VerifyingKey(encoded)
                 #expect(try key.verify(signature, message: message, context: domain, hashID: hashID))
-                #expect(try Falcon.verify(verifyingKey: encoded, signature: signature, message: message, context: domain, hashID: hashID))
+                #expect(try FnDsa.verify(verifyingKey: encoded, signature: signature, message: message, context: domain, hashID: hashID))
                 #expect(try key.verify(signature, message: Array("other".utf8), context: domain, hashID: hashID) == false)
             }
         }

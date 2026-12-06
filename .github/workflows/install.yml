@@ -39,7 +39,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Windows: no Rust (falcon-sys/build.rs maps no Windows target), Go (cgo) or Swift.
+        # Windows: no Rust (zig-fn-dsa-sys/build.rs maps no Windows target), Go (cgo) or Swift.
         os: [ubuntu-latest, macos-15, windows-latest]
         binding: [rust, go, python, node, java, swift, ruby, dotnet]
         exclude:

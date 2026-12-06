@@ -1,4 +1,4 @@
-import Falcon
+import FnDsa
 import Foundation
 import Testing
 
@@ -10,7 +10,7 @@ struct FormalTests {
     private func verdict(_ fields: [String]) -> Bool {
         let hashID = HashID(rawValue: UInt32(fields[5], radix: 16)!)
         do {
-            return try Falcon.verify(verifyingKey: field(fields[6]), signature: Signature(field(fields[7])),
+            return try FnDsa.verify(verifyingKey: field(fields[6]), signature: Signature(field(fields[7])),
                                      message: field(fields[9]), context: field(fields[8]), hashID: hashID)
         } catch {
             return false

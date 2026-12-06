@@ -3,10 +3,10 @@ using System.Runtime.InteropServices;
 
 namespace Falcon;
 
-/// <summary>The functions of include/falcon.h.</summary>
+/// <summary>The functions of include/fn_dsa.h.</summary>
 internal static unsafe partial class Native
 {
-    public const string Library = "falcon";
+    public const string Library = "fndsa";
     public const nuint DecodedSigningKeySize = 122880;
     public const nuint DecodedVerifyingKeySize = 4096;
     public const nuint KeygenScratchSize = 49152;

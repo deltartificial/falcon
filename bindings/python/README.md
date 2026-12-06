@@ -36,7 +36,7 @@ zig build -Doptimize=ReleaseFast        # at the repository root
 cd bindings/python
 python3 -m unittest discover -s tests   # vectors, round trips, negatives, batch
 pip install .                           # setup.py runs zig build (FALCON_ZIG) and bundles the library
-pip install "git+https://github.com/deltartificial/falcon#subdirectory=bindings/python"  # the same, from git
+pip install "git+https://github.com/deltartificial/zig-fn-dsa#subdirectory=bindings/python"  # the same, from git
 ```
 
 `setup.py` honours `FALCON_ZIG` (the zig binary), `FALCON_ZIG_JOBS` (zig's `-j`),

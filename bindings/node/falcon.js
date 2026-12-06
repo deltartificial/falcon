@@ -55,7 +55,7 @@ function check(status) {
 
 let library;
 
-export async function init(source = new URL('./wasm/falcon.wasm', import.meta.url)) {
+export async function init(source = new URL('./wasm/fndsa.wasm', import.meta.url)) {
   if (library) return;
   if (typeof source === 'string' || source instanceof URL) {
     const url = new URL(source, import.meta.url);

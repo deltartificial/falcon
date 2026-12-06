@@ -6,7 +6,7 @@
 mod common;
 
 use common::vector_path;
-use falcon::{verify_batch, BatchItem, Degree, Falcon1024, Falcon512, HashId, VerifyingKey};
+use zig_fn_dsa::{verify_batch, BatchItem, Degree, Falcon1024, Falcon512, HashId, VerifyingKey};
 use fn_dsa::{DomainContext, HashIdentifier, VerifyingKey as _, VerifyingKeyStandard};
 
 struct Case {

@@ -2,13 +2,13 @@
  * context, raw), best of 5 rounds, in microseconds per call. Every binding times the same calls.
  *
  *   zig build -Doptimize=ReleaseFast
- *   zig cc -O2 -Izig-out/include bindings/bench.c zig-out/lib/libfalcon.a -o bench-c && ./bench-c
+ *   zig cc -O2 -Izig-out/include bindings/bench.c zig-out/lib/libfndsa.a -o bench-c && ./bench-c
  */
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
 
-#include "falcon.h"
+#include "fn_dsa.h"
 
 #define ROUNDS 5
 #define SIGN_ITERATIONS 2000

@@ -3,7 +3,7 @@
 mod common;
 
 use common::{array, shake};
-use falcon::{
+use zig_fn_dsa::{
     verify_batch, BatchItem, Degree, Error, Falcon1024, Falcon512, HashId, KeyPair, Signature,
     SigningKey, VerifyingKey, RANDOMNESS_SIZE, SEED_SIZE,
 };
@@ -117,7 +117,7 @@ fn batch_results_equal_one_by_one_verification() {
     let signed_1024 = signed::<Falcon1024>();
     let altered_512 = altered(&signed_512);
     let altered_1024 = altered(&signed_1024);
-    let long_context = [b'l'; falcon::CONTEXT_SIZE_MAX + 1];
+    let long_context = [b'l'; zig_fn_dsa::CONTEXT_SIZE_MAX + 1];
     let mut cases = items(&signed_512, &altered_512, &long_context);
     cases.extend(items(&signed_1024, &altered_1024, &long_context));
     let cases: Vec<_> = cases.iter().cycle().take(500).copied().collect();

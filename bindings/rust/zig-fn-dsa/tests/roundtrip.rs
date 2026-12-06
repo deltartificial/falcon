@@ -3,7 +3,7 @@
 mod common;
 
 use common::{array, shake};
-use falcon::{
+use zig_fn_dsa::{
     Degree, Error, Falcon1024, Falcon512, HashId, KeyPair, Signature, SigningKey, SigningKeyBytes,
     SigningKeyStorage, VerifyingKey, VerifyingKeyBytes, RANDOMNESS_SIZE, SEED_SIZE,
 };
@@ -34,12 +34,12 @@ fn round_trip<D: Degree>() {
     let verifying_key = VerifyingKey::<D>::decode(pair.verifying_key.as_bytes()).unwrap();
     assert_eq!(verifying_key.to_bytes(), pair.verifying_key);
 
-    let mu = [5u8; falcon::EXTERNAL_MU_SIZE];
+    let mu = [5u8; zig_fn_dsa::EXTERNAL_MU_SIZE];
     let digest = [6u8; 32];
     let cases: [(&[u8], HashId, &[u8]); 5] = [
         (b"", HashId::Raw, b""),
         (b"", HashId::Raw, b"message"),
-        (&[1u8; falcon::CONTEXT_SIZE_MAX], HashId::Raw, &[2u8; 3000]),
+        (&[1u8; zig_fn_dsa::CONTEXT_SIZE_MAX], HashId::Raw, &[2u8; 3000]),
         (b"context", HashId::Sha3_256, &digest),
         (b"context", HashId::ExternalMu, &mu),
     ];
@@ -120,7 +120,7 @@ fn rejections<D: Degree>() {
         );
     }
 
-    let long = [0u8; falcon::CONTEXT_SIZE_MAX + 1];
+    let long = [0u8; zig_fn_dsa::CONTEXT_SIZE_MAX + 1];
     assert_eq!(
         signing_key.sign(&randomness(1), &long, HashId::Raw, b"m"),
         Err(Error::ContextTooLong)
@@ -129,7 +129,7 @@ fn rejections<D: Degree>() {
         verifying_key.verify(bytes, &long, HashId::Raw, b"m"),
         Err(Error::ContextTooLong)
     );
-    let short_mu = [0u8; falcon::EXTERNAL_MU_SIZE - 1];
+    let short_mu = [0u8; zig_fn_dsa::EXTERNAL_MU_SIZE - 1];
     assert_eq!(
         signing_key.sign(&randomness(1), b"", HashId::ExternalMu, &short_mu),
         Err(Error::InvalidMessage)
@@ -236,7 +236,7 @@ fn caller_storage() {
     let signing_key =
         SigningKey::<Falcon1024, _>::decode_into(storage, pair.signing_key.as_bytes()).unwrap();
     let storage = signing_key.into_storage();
-    let raw: &[u8; falcon_sys::FALCON_DECODED_SIGNING_KEY_SIZE] =
+    let raw: &[u8; zig_fn_dsa_sys::FALCON_DECODED_SIGNING_KEY_SIZE] =
         unsafe { &*(&*storage as *const SigningKeyStorage).cast() };
     assert!(raw.iter().all(|&byte| byte == 0), "storage wiped");
 }
@@ -260,7 +260,7 @@ fn every_status_maps_to_an_error() {
     }
     assert_eq!(Error::from_status(-12), Error::Unknown(-12));
     assert_eq!(
-        Error::from_status(falcon_sys::FALCON_ERROR_FAULT_DETECTED),
+        Error::from_status(zig_fn_dsa_sys::FALCON_ERROR_FAULT_DETECTED),
         Error::FaultDetected
     );
 }
@@ -271,5 +271,5 @@ fn hash_ids() {
         assert_eq!(HashId::from_id(hash_id.id()), Some(hash_id));
     }
     assert_eq!(HashId::from_id(0x04), None);
-    assert_eq!(HashId::Sha3_256.id(), falcon_sys::FALCON_HASH_SHA3_256);
+    assert_eq!(HashId::Sha3_256.id(), zig_fn_dsa_sys::FALCON_HASH_SHA3_256);
 }

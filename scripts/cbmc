@@ -38,9 +38,9 @@ zig_lib=$("$ZIG" env | sed -n 's/^ *\.lib_dir = "\(.*\)",$/\1/p')
 # The library as C: formal/cbmc/entry.zig is the root, src/root.zig and src/ffi.zig modules.
 # x86_64-linux-none: LP64 and little-endian like every host cbmc runs on, and no libc.
 "$ZIG" build-obj -ofmt=c -target x86_64-linux-none -OReleaseSafe -fsingle-threaded \
-    --dep falcon --dep ffi -Mroot=formal/cbmc/entry.zig \
-    --dep fault_options -Mfalcon=src/root.zig \
-    --dep falcon -Mffi=src/ffi.zig \
+    --dep fn_dsa --dep ffi -Mroot=formal/cbmc/entry.zig \
+    --dep fault_options -Mfn_dsa=src/root.zig \
+    --dep fn_dsa -Mffi=src/ffi.zig \
     -Mfault_options=formal/cbmc/fault_options.zig \
     -femit-bin="$work/falcon.c"
 python3 -B formal/cbmc/alias.py "$work/falcon.c"

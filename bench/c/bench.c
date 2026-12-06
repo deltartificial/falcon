@@ -1,4 +1,4 @@
-/* The C harness of docs/BENCH.md: the C ABI of zig-out/lib/libfalcon.a. */
+/* The C harness of docs/BENCH.md: the C ABI of zig-out/lib/libfndsa.a. */
 #define _POSIX_C_SOURCE 200809L
 #include <stdint.h>
 #include <stdio.h>
@@ -12,7 +12,7 @@
 #include <windows.h>
 #endif
 
-#include "falcon.h"
+#include "fn_dsa.h"
 
 #define KEYGEN_BATCH 1
 #define SIGN_BATCH 16

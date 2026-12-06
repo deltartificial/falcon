@@ -4,7 +4,7 @@
  * shake256_init_prng_from_seed, so every operation is deterministic. */
 #include "../common.h"
 
-#include "falcon.h"
+#include "fn_dsa.h"
 
 #ifdef TREE
 #define NAME "falcon-ref-tree"

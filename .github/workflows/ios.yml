@@ -62,7 +62,7 @@ jobs:
           framework=bindings/swift/CFalcon.xcframework
           status=0
           check() {
-            local library="$framework/$1/libfalcon.a" architecture="$2" platform="$3"
+            local library="$framework/$1/libfndsa.a" architecture="$2" platform="$3"
             local found
             found=$(otool -arch "$architecture" -l "$library" | awk '
               /cmd LC_BUILD_VERSION/ { inside = 1 }
@@ -74,7 +74,7 @@ jobs:
               status=1
             fi
           }
-          lipo -info "$framework"/*/libfalcon.a
+          lipo -info "$framework"/*/libfndsa.a
           check ios-arm64 arm64 2
           check ios-arm64_x86_64-simulator arm64 7
           check ios-arm64_x86_64-simulator x86_64 7
@@ -84,7 +84,7 @@ jobs:
         env:
           FALCON_XCFRAMEWORK: "1"
         run: |
-          xcodebuild build -scheme Falcon -destination generic/platform=iOS \
+          xcodebuild build -scheme FnDsa -destination generic/platform=iOS \
             -derivedDataPath "$RUNNER_TEMP/device" CODE_SIGNING_ALLOWED=NO -quiet
       - name: Tests on the iOS simulator
         working-directory: bindings/swift
@@ -102,7 +102,7 @@ jobs:
           sys.exit("no iPhone simulator")')
           xcrun simctl list devices available | grep "$udid"
           xcodebuild -list
-          xcodebuild test -scheme Falcon -destination "platform=iOS Simulator,id=$udid" \
+          xcodebuild test -scheme FnDsa -destination "platform=iOS Simulator,id=$udid" \
             -derivedDataPath "$RUNNER_TEMP/simulator" -resultBundlePath "$RUNNER_TEMP/simulator.xcresult"
       - name: Test results
         if: always()

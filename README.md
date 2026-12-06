@@ -1,4 +1,4 @@
-# falcon
+# zig-fn-dsa
 
 Fast, zero-allocation FN-DSA (Falcon, FIPS 206) in Zig, std only, with a C ABI.
 Keys and signatures are byte-identical to the reference vectors; every signature is checked before release.
@@ -35,6 +35,20 @@ Against other implementations on the same M1 Max, same seeds, one thread ([docs/
 | liboqs 0.16.0 | 4,609 | 150 | 23.4 | 15,807 | 299 | 46.3 |
 
 This library verifies every signature before releasing it; the others do not.
+
+## Use from Zig
+
+```sh
+zig fetch --save git+https://github.com/deltartificial/zig-fn-dsa
+```
+
+```zig
+const fn_dsa = b.dependency("fn_dsa", .{ .target = target, .optimize = optimize });
+exe.root_module.addImport("fn_dsa", fn_dsa.module("fn_dsa"));
+```
+
+The C ABI (`libfndsa`, `fn_dsa.h`) and the bindings for Go, Rust, Python, Ruby, .NET, Java,
+Node and Swift: [docs/BINDINGS.md](docs/BINDINGS.md).
 
 ## License
 

@@ -1,6 +1,6 @@
 //! The Zig harness of docs/BENCH.md: the library's own API, no C ABI.
 const std = @import("std");
-const falcon = @import("falcon");
+const falcon = @import("fn_dsa");
 const harness_options = @import("harness_options");
 
 const language = harness_options.language;

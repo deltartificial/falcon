@@ -1,6 +1,6 @@
-//! Builds `libfalcon.a` with Zig into `OUT_DIR` and links it statically.
+//! Builds `libfndsa.a` with Zig into `OUT_DIR` and links it statically.
 //!
-//! - `FALCON_LIB_DIR`: link the `libfalcon.a` of this directory instead of building it.
+//! - `FALCON_LIB_DIR`: link the `libfndsa.a` of this directory instead of building it.
 //! - `FALCON_ZIG`: the zig binary (default `zig`).
 //! - `FALCON_ZIG_JOBS`: passed to zig as `-j<N>`, the most concurrent jobs.
 //! - `FALCON_ZIG_TARGET`: the Zig `-Dtarget` (default: mapped from the cargo target).
@@ -26,7 +26,7 @@ fn main() {
         "cargo:rustc-link-search=native={}",
         library_directory.display()
     );
-    println!("cargo:rustc-link-lib=static=falcon");
+    println!("cargo:rustc-link-lib=static=fndsa");
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
         // The library calls libm (`floor`).
         println!("cargo:rustc-link-lib=m");
@@ -67,8 +67,8 @@ fn build_with_zig() -> PathBuf {
     assert!(status.success(), "zig build failed: {status}");
     let library_directory = out.join("zig-out").join("lib");
     assert!(
-        Path::new(&library_directory.join("libfalcon.a")).exists(),
-        "zig build did not install libfalcon.a"
+        Path::new(&library_directory.join("libfndsa.a")).exists(),
+        "zig build did not install libfndsa.a"
     );
     library_directory
 }

@@ -1,7 +1,7 @@
 # Java and Kotlin bindings
 
 Package `falcon` over the C ABI through JNI (Java 17 or later): a small C shim,
-`falcon/src/main/c/falcon_jni.c`, linked by `zig cc` with `libfalcon.a` into one library,
+`falcon/src/main/c/falcon_jni.c`, linked by `zig cc` with `libfndsa.a` into one library,
 `falcon_jni`, bundled in the jar. Module `falcon-kotlin` adds Kotlin defaults, destructuring and
 `verifyAll`.
 
@@ -42,7 +42,7 @@ keys of `KeyPair.generate` without decoding them.
 ## Build and link
 
 Gradle (Kotlin DSL) runs `zig build -Doptimize=ReleaseFast --prefix falcon/build/zig` at the
-repository root, then `zig cc -shared` on the shim and `libfalcon.a` with the JDK's headers, into
+repository root, then `zig cc -shared` on the shim and `libfndsa.a` with the JDK's headers, into
 the jar's `falcon/native/<os>-<arch>/` (`macos`, `linux` or `windows`; `x86_64` or `aarch64`).
 At run time the library is the file of the `falcon.library` system property, else the jar's for
 the platform (extracted to a temporary file), else `falcon_jni` from `-Djava.library.path`.
@@ -59,7 +59,7 @@ gradle jar -PfalconPlatforms=linux-x86_64,linux-aarch64,macos-x86_64,macos-aarch
 `FALCON_ZIG` names the zig binary and `FALCON_ZIG_JOBS` bounds its jobs (`-j`). With
 `-PfalconPlatforms`, Zig cross-compiles the shim and the library for each platform listed (baseline
 CPU, glibc 2.17, macOS 11.0) with the JDK's `jni.h` and the definitions of
-`falcon/src/main/c/cross/jni_md.h`, into one jar: the release's `falcon-java-<version>.jar`.
+`falcon/src/main/c/cross/jni_md.h`, into one jar: the release's `fn-dsa-java-<version>.jar`.
 
 From git, clone the repository and either publish to Maven Local as above or include the build in
 `settings.gradle.kts`: `includeBuild("path/to/falcon/bindings/java")`, then depend on

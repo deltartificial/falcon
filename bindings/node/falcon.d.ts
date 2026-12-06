@@ -42,7 +42,7 @@ export declare class FalconError extends Error {
   readonly code: keyof typeof Status;
 }
 
-/** Loads falcon.wasm (by default next to this module); call once before anything else. */
+/** Loads fndsa.wasm (by default next to this module); call once before anything else. */
 export declare function init(
   source?: URL | string | BufferSource | WebAssembly.Module,
 ): Promise<void>;

@@ -1,8 +1,8 @@
-//! C ABI over the falcon module; mirrored by include/falcon.h.
+//! C ABI over the falcon module; mirrored by include/fn_dsa.h.
 
 const std = @import("std");
 const builtin = @import("builtin");
-const falcon = @import("falcon");
+const falcon = @import("fn_dsa");
 
 const SigningKey = falcon.SigningKey;
 const VerifyingKey = falcon.VerifyingKey;

@@ -81,7 +81,7 @@ def build_library():
 
 def build_c():
     BUILD.mkdir(parents=True, exist_ok=True)
-    library = ROOT / "zig-out" / "lib" / ("falcon_static.lib" if WINDOWS else "libfalcon.a")
+    library = ROOT / "zig-out" / "lib" / ("fndsa_static.lib" if WINDOWS else "libfndsa.a")
     extra = [] if WINDOWS or MACOS else ["-lm", "-lpthread"]
     # windows.h is not -pedantic clean.
     warnings = ["-Wall", "-Wextra"] + ([] if WINDOWS else ["-Werror", "-pedantic"])
@@ -97,7 +97,7 @@ def build_node():
     flags = ["-Wl,-undefined,dynamic_lookup"] if MACOS else ["-lm", "-lpthread"]
     sh(c_compiler() + ["-shared", "-fPIC", "-O2", "-std=c11", "-Wall", "-Wextra", "-Werror",
                        "-DNODE_GYP_MODULE_NAME=falcon_bench", "-I", include, "-I", ROOT / "zig-out" / "include",
-                       BENCH / "node" / "addon.c", ROOT / "zig-out" / "lib" / "libfalcon.a",
+                       BENCH / "node" / "addon.c", ROOT / "zig-out" / "lib" / "libfndsa.a",
                        "-o", BUILD / "falcon_bench.node"] + flags)
 
 

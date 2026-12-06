@@ -3,7 +3,7 @@
 //! zig build dst -Doptimize=ReleaseSafe -- --seed N [--cases K] [--faults F] [--case I]
 //!     [--require-ref] [--ref-every R] [--ref-tool PATH]
 const std = @import("std");
-const falcon = @import("falcon");
+const falcon = @import("fn_dsa");
 const report = @import("report.zig");
 const case = @import("case.zig");
 const walk = @import("walk.zig");

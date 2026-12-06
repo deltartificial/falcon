@@ -13,9 +13,9 @@ end
 # The library's file name on the operating system of a Zig target (or of this Ruby).
 def library_name(target)
   system = target ? target.split("-")[1] : RUBY_PLATFORM
-  if system.start_with?("win") || system.include?("mingw") || system.include?("mswin") then "falcon.dll"
-  elsif system.start_with?("macos") || system.include?("darwin") then "libfalcon.dylib"
-  else "libfalcon.so"
+  if system.start_with?("win") || system.include?("mingw") || system.include?("mswin") then "fndsa.dll"
+  elsif system.start_with?("macos") || system.include?("darwin") then "libfndsa.dylib"
+  else "libfndsa.so"
   end
 end
 
@@ -30,7 +30,7 @@ task :native do
   FileUtils.rm_f(Dir[File.join(__dir__, "lib", "*.{so,dylib,dll}")])
   Dir.mktmpdir do |prefix|
     Dir.chdir(ROOT) { sh(*command, "--prefix", prefix) }
-    FileUtils.cp(File.join(prefix, name == "falcon.dll" ? "bin" : "lib", name), File.join(__dir__, "lib", name))
+    FileUtils.cp(File.join(prefix, name == "fndsa.dll" ? "bin" : "lib", name), File.join(__dir__, "lib", name))
   end
 end
 

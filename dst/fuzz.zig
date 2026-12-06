@@ -1,7 +1,7 @@
 //! Fuzz tests of the decoders and of verify. `zig build test` runs them over their corpus;
 //! `zig build test --fuzz` hands them to the built-in fuzzer.
 const std = @import("std");
-const falcon = @import("falcon");
+const falcon = @import("fn_dsa");
 const report = @import("report.zig");
 const decoders = @import("decoders.zig");
 

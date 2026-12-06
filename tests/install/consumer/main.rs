@@ -1,4 +1,4 @@
-use falcon::{Falcon512, HashId, KeyPair, SigningKey, VerifyingKey};
+use zig_fn_dsa::{Falcon512, HashId, KeyPair, SigningKey, VerifyingKey};
 
 fn main() {
     let pair = KeyPair::<Falcon512>::generate(&[42; 32]);

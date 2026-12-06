@@ -1,8 +1,8 @@
 # C ABI
 
-`zig build` installs `zig-out/lib/libfalcon.a`, the shared library (`libfalcon.so` or
-`libfalcon.dylib`) and `zig-out/include/falcon.h`; on Windows, `lib/falcon_static.lib`, the DLL
-in `bin/` and its import library `lib/falcon.lib`. The header is C99 and C++ (`extern "C"`), and
+`zig build` installs `zig-out/lib/libfndsa.a`, the shared library (`libfndsa.so` or
+`libfndsa.dylib`) and `zig-out/include/fn_dsa.h`; on Windows, `lib/fndsa_static.lib`, the DLL
+in `bin/` and its import library `lib/fndsa.lib`. The header is C99 and C++ (`extern "C"`), and
 needs only `stdint.h` and `stddef.h`. The libraries export the `falcon_` functions of
 `tests/ffi/symbols.txt` and nothing else (on macOS, plus the weak `_mh_execute_header` placeholder
 of Zig's standard library, which the final link replaces). They link against libc and need
@@ -10,7 +10,7 @@ nothing beyond its memory functions and, for `falcon_verify_batch`, `pthread_cre
 `pthread_join`: the workers are pthreads, safe inside any libc process.
 
 `zig build wasm` builds the same functions except `falcon_verify_batch` for wasm32-freestanding
-(single-threaded, simd128) into `zig-out/wasm/falcon.wasm`. It imports nothing and exports its
+(single-threaded, simd128) into `zig-out/wasm/fndsa.wasm`. It imports nothing and exports its
 `memory` and `__heap_base`: the caller places every buffer above `__heap_base` and grows the
 memory as needed. Bindings: [bindings/](../bindings).
 

@@ -1,6 +1,6 @@
 //! Counters of one simulation run and the description of the first failed property.
 const std = @import("std");
-const falcon = @import("falcon");
+const falcon = @import("fn_dsa");
 
 pub const Site = falcon.fault.Site;
 pub const site_count = @typeInfo(Site).@"enum".fields.len;
