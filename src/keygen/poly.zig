@@ -70,20 +70,38 @@ pub fn makeBothRoots(logn: u32, prime: mp.SmallPrime, gm: []u32, igm: []u32) voi
     makeInverseRoots(logn, prime.ig, prime.p, prime.p0i, igm);
 }
 
-fn forwardButterfliesLanes(x1: *[mp.lanes]u32, x2: *[mp.lanes]u32, s: mp.Lanes, p: u32, p0i: u32) void {
+/// The twiddles s of a stage with -s * p0i mod 2^32, for mmulPreparedOf.
+const Twiddles = struct {
+    s: mp.Lanes,
+    factor: mp.Lanes,
+
+    inline fn of(s: mp.Lanes, p0i: u32) Twiddles {
+        return .{ .s = s, .factor = @as(mp.Lanes, @splat(0)) -% s *% @as(mp.Lanes, @splat(p0i)) };
+    }
+
+    inline fn splat(s: u32, p0i: u32) Twiddles {
+        return .{ .s = @splat(s), .factor = @splat(0 -% s *% p0i) };
+    }
+
+    inline fn multiply(self: Twiddles, x: mp.Lanes, p: u32, p0i: u32) mp.Lanes {
+        return mp.mmulPreparedOf(mp.lanes, x, self.s, self.factor, @splat(p), @splat(p0i));
+    }
+};
+
+fn forwardButterfliesLanes(x1: *[mp.lanes]u32, x2: *[mp.lanes]u32, s: Twiddles, p: u32, p0i: u32) void {
     const modulus: mp.Lanes = @splat(p);
-    const y = mp.mmulLanes(x2.*, s, modulus, @splat(p0i));
+    const y = s.multiply(x2.*, p, p0i);
     const x: mp.Lanes = x1.*;
     x1.* = mp.addLanes(x, y, modulus);
     x2.* = mp.subLanes(x, y, modulus);
 }
 
-fn inverseButterfliesLanes(x1: *[mp.lanes]u32, x2: *[mp.lanes]u32, s: mp.Lanes, p: u32, p0i: u32) void {
+fn inverseButterfliesLanes(x1: *[mp.lanes]u32, x2: *[mp.lanes]u32, s: Twiddles, p: u32, p0i: u32) void {
     const modulus: mp.Lanes = @splat(p);
     const x: mp.Lanes = x1.*;
     const y: mp.Lanes = x2.*;
     x1.* = mp.halfLanes(mp.addLanes(x, y, modulus), modulus);
-    x2.* = mp.mmulLanes(mp.subLanes(x, y, modulus), s, modulus, @splat(p0i));
+    x2.* = s.multiply(mp.subLanes(x, y, modulus), p, p0i);
 }
 
 /// Lane l of the first halves of the butterflies of width `half` in two vectors side by side.
@@ -128,9 +146,9 @@ fn smallStage(comptime half: usize, comptime inverse: bool, n: usize, a: []u32, 
         const loaded: mp.Lanes = twiddles[start / (2 * half) ..][0..mp.lanes].*;
         const s = @shuffle(u32, loaded, undefined, twiddleMask(half));
         if (inverse) {
-            inverseButterfliesLanes(@ptrCast(&x1), @ptrCast(&x2), s, p, p0i);
+            inverseButterfliesLanes(@ptrCast(&x1), @ptrCast(&x2), .of(s, p0i), p, p0i);
         } else {
-            forwardButterfliesLanes(@ptrCast(&x1), @ptrCast(&x2), s, p, p0i);
+            forwardButterfliesLanes(@ptrCast(&x1), @ptrCast(&x2), .of(s, p0i), p, p0i);
         }
         a[start..][0..mp.lanes].* = @shuffle(u32, x1, x2, mergeMask(half, 0));
         a[start + mp.lanes ..][0..mp.lanes].* = @shuffle(u32, x1, x2, mergeMask(half, 1));
@@ -159,9 +177,10 @@ pub fn ntt(logn: u32, a: []u32, gm: []const u32, p: u32, p0i: u32) void {
         for (0..m) |i| {
             const s = gm[i + m];
             if (ht >= mp.lanes) {
+                const twiddles: Twiddles = .splat(s, p0i);
                 var j: usize = j0;
                 while (j < j0 + ht) : (j += mp.lanes) {
-                    forwardButterfliesLanes(a[j..][0..mp.lanes], a[j + ht ..][0..mp.lanes], @splat(s), p, p0i);
+                    forwardButterfliesLanes(a[j..][0..mp.lanes], a[j + ht ..][0..mp.lanes], twiddles, p, p0i);
                 }
                 j0 += t;
                 continue;
@@ -200,9 +219,10 @@ pub fn inverseNtt(logn: u32, a: []u32, igm: []const u32, p: u32, p0i: u32) void 
         for (0..hm) |i| {
             const s = igm[i + hm];
             if (t >= mp.lanes) {
+                const twiddles: Twiddles = .splat(s, p0i);
                 var j: usize = j0;
                 while (j < j0 + t) : (j += mp.lanes) {
-                    inverseButterfliesLanes(a[j..][0..mp.lanes], a[j + t ..][0..mp.lanes], @splat(s), p, p0i);
+                    inverseButterfliesLanes(a[j..][0..mp.lanes], a[j + t ..][0..mp.lanes], twiddles, p, p0i);
                 }
                 j0 += dt;
                 continue;

@@ -101,6 +101,28 @@ pub inline fn mmulOf(comptime width: usize, a: @Vector(width, u32), b: @Vector(w
     return mmulWide(width, a, b, p, p0i);
 }
 
+/// mmulOf for a b used many times, with `factor` = -b * p0i mod 2^32 computed once: then
+/// (a * b * p0i) mod 2^32 is one product, -(a * factor).
+pub inline fn mmulPreparedOf(comptime width: usize, a: @Vector(width, u32), b: @Vector(width, u32), factor: @Vector(width, u32), p: @Vector(width, u32), p0i: @Vector(width, u32)) @Vector(width, u32) {
+    const below: @Vector(width, u32) = @splat(1 << 31);
+    std.debug.assert(@reduce(.And, a < below) and @reduce(.And, b < below) and @reduce(.And, p < below));
+    std.debug.assert(@reduce(.And, factor == @as(@Vector(width, u32), @splat(0)) -% b *% p0i));
+    if (comptime use_doubled_high and width % quad == 0) {
+        var out: [width]u32 = undefined;
+        inline for (0..width / quad) |part| {
+            const mask = comptime quadMask(part);
+            const pick = struct {
+                inline fn of(v: @Vector(width, u32)) @Vector(quad, u32) {
+                    return @shuffle(u32, v, undefined, mask);
+                }
+            };
+            out[part * quad ..][0..quad].* = montgomeryQuad(pick.of(a), pick.of(b), pick.of(a) *% pick.of(factor), pick.of(p));
+        }
+        return out;
+    }
+    return mmulWide(width, a, b, p, p0i);
+}
+
 const use_doubled_high = @import("builtin").cpu.arch == .aarch64;
 const quad = 4;
 const Quad = @Vector(quad, i32);
@@ -115,7 +137,12 @@ fn quadMask(comptime part: usize) [quad]i32 {
 /// is in (-p, p) for a, b, p below 2^31; it is half the difference of the doubled high halves
 /// (SQDMULH), taken without overflow (SHSUB), then lifted into [0, p): the same value as mmul.
 inline fn mmulQuad(a: @Vector(quad, u32), b: @Vector(quad, u32), p: @Vector(quad, u32), p0i: @Vector(quad, u32)) @Vector(quad, u32) {
-    const m: Quad = @bitCast(@as(@Vector(quad, u32), @splat(0)) -% (a *% b *% p0i));
+    return montgomeryQuad(a, b, @as(@Vector(quad, u32), @splat(0)) -% (a *% b *% p0i), p);
+}
+
+/// a * b / 2^32 modulo p, given m = -(a * b * p0i) mod 2^32.
+inline fn montgomeryQuad(a: @Vector(quad, u32), b: @Vector(quad, u32), m_unsigned: @Vector(quad, u32), p: @Vector(quad, u32)) @Vector(quad, u32) {
+    const m: Quad = @bitCast(m_unsigned);
     const t = doubledHigh(@bitCast(a), @bitCast(b));
     const u = doubledHigh(m, @bitCast(p));
     const r: Quad = asm ("shsub %[r].4s, %[t].4s, %[u].4s"
