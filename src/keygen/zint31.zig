@@ -160,6 +160,31 @@ fn addMulSmall(d: []u32, stride: usize, a: []const u32, s: u32) void {
     d[j] = carry;
 }
 
+/// normZero for `mp.lanes` integers side by side: x[k..] for k < mp.lanes.
+fn normZeroLanes(x: []u32, stride: usize, m: []const u32) void {
+    const zero: mp.Lanes = @splat(0);
+    const one: mp.Lanes = @splat(1);
+    var r: mp.Lanes = zero;
+    var bb: u32 = 0;
+    var i = m.len;
+    while (i > 0) {
+        i -= 1;
+        const mw = m[i];
+        const hmw: mp.Lanes = @splat((mw >> 1) | (bb << 30));
+        bb = mw & 1;
+        const diff = hmw -% @as(mp.Lanes, x[i * stride ..][0..mp.lanes].*);
+        const cc = ((zero -% diff) >> @splat(31)) | mp.topBitMaskLanes(diff);
+        r |= cc & ((r & one) -% one);
+    }
+    var carry: mp.Lanes = zero;
+    const mask = mp.topBitMaskLanes(r);
+    for (m, 0..) |mw, j| {
+        const xw = @as(mp.Lanes, x[j * stride ..][0..mp.lanes].*) -% (@as(mp.Lanes, @splat(mw)) & mask) -% carry;
+        x[j * stride ..][0..mp.lanes].* = xw & @as(mp.Lanes, @splat(word_mask));
+        carry = xw >> @splat(31);
+    }
+}
+
 fn normZero(x: []u32, stride: usize, m: []const u32) void {
     var r: u32 = 0;
     var bb: u32 = 0;
@@ -237,7 +262,10 @@ pub fn rebuildCrt(xx: []u32, xlen: usize, n: usize, num_sets: usize, normalize_s
     }
     if (!normalize_signed) return;
     for (0..num_sets) |set_index| {
-        for (0..n) |k| normZero(xx[set_index * n * xlen + k ..], n, tmp[0..xlen]);
+        const set = xx[set_index * n * xlen ..];
+        var k: usize = 0;
+        while (k + mp.lanes <= n) : (k += mp.lanes) normZeroLanes(set[k..], n, tmp[0..xlen]);
+        while (k < n) : (k += 1) normZero(set[k..], n, tmp[0..xlen]);
     }
 }
 
@@ -550,5 +578,30 @@ test "the interleaved residue matches the scalar one for every length" {
                 }
             }
         }
+    }
+}
+
+test "signed normalization on lanes matches the scalar one" {
+    var prng = std.Random.DefaultPrng.init(31);
+    const random = prng.random();
+    var modulus: [6]u32 = undefined;
+    var words: [6 * mp.lanes]u32 = undefined;
+    var expected: [6 * mp.lanes]u32 = undefined;
+    for (0..2000) |round_index| {
+        const len = 1 + round_index % modulus.len;
+        for (modulus[0..len]) |*word| word.* = random.int(u32) & word_mask;
+        modulus[len - 1] |= 1 << 30;
+        for (words[0 .. len * mp.lanes], 0..) |*word, index| {
+            const j = index / mp.lanes;
+            word.* = switch (random.uintLessThan(u32, 4)) {
+                0 => modulus[j],
+                1 => (modulus[j] >> 1) | (if (j + 1 < len) (modulus[j + 1] & 1) << 30 else 0),
+                else => random.int(u32) & word_mask,
+            };
+        }
+        @memcpy(expected[0 .. len * mp.lanes], words[0 .. len * mp.lanes]);
+        for (0..mp.lanes) |k| normZero(expected[k..], mp.lanes, modulus[0..len]);
+        normZeroLanes(&words, mp.lanes, modulus[0..len]);
+        try std.testing.expectEqualSlices(u32, expected[0 .. len * mp.lanes], words[0 .. len * mp.lanes]);
     }
 }
