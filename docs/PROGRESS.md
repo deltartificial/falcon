@@ -53,6 +53,7 @@ each merged into main once its CI is green, with output always byte-identical to
 | Main after #71 (bench, median of 3) | ~631 | ~95 | ~4.4 | ~2,571 | ~194 | ~8.6 |
 | Main after #72 (bench, median of 3) | ~628 | | | ~2,527 | | |
 | Same, ExpandedSigningKey | | ~89 | | | ~179 | |
+| Main after #75, `bench/compare/run` medians (README) | 570 | 97 | 4.44 | 2,364 | 193 | 8.76 |
 | Owner's M4 Pro figures | 1,600 | 102 | 6.2 | 8,100 | 203 | 12 |
 | fn-dsa 0.4.0 (reference) | 3,135 | 154 | 17.1 | 16,471 | 305 | 33.5 |
 

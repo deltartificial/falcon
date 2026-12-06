@@ -37,9 +37,9 @@
 <line class="grid" x1="390.0" y1="84" x2="390.0" y2="344"/>
 <text class="tick" x="390.0" y="360" text-anchor="middle">20.0</text>
 <text class="tick" x="280.0" y="378" text-anchor="middle">ms per operation</text>
-<path class="bar reference" d="M170.0,89.0 h6.4 v16 h-6.4 z"><title>This library: 0.58 ms per operation</title></path>
+<path class="bar reference" d="M170.0,89.0 h6.3 v16 h-6.3 z"><title>This library: 0.57 ms per operation</title></path>
 <text class="name" x="162.0" y="101.0" text-anchor="end">This library</text>
-<text class="value" x="182.4" y="101.0">0.58</text>
+<text class="value" x="182.3" y="101.0">0.57</text>
 <path class="bar" d="M170.0,115.0 h30.5 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-30.5 z"><title>fn-dsa (Rust): 3.14 ms per operation</title></path>
 <text class="name" x="162.0" y="127.0" text-anchor="end">fn-dsa (Rust)</text>
 <text class="value" x="210.5" y="127.0">3.14</text>
@@ -79,9 +79,9 @@
 <line class="grid" x1="850.0" y1="84" x2="850.0" y2="344"/>
 <text class="tick" x="850.0" y="360" text-anchor="middle">20.0</text>
 <text class="tick" x="740.0" y="378" text-anchor="middle">ms per operation</text>
-<path class="bar reference" d="M630.0,89.0 h23.5 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-23.5 z"><title>This library: 2.50 ms per operation</title></path>
+<path class="bar reference" d="M630.0,89.0 h22.0 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-22.0 z"><title>This library: 2.36 ms per operation</title></path>
 <text class="name" x="622.0" y="101.0" text-anchor="end">This library</text>
-<text class="value" x="663.5" y="101.0">2.50</text>
+<text class="value" x="662.0" y="101.0">2.36</text>
 <path class="bar" d="M630.0,115.0 h177.2 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-177.2 z"><title>fn-dsa (Rust): 16.5 ms per operation</title></path>
 <text class="name" x="622.0" y="127.0" text-anchor="end">fn-dsa (Rust)</text>
 <text class="value" x="817.2" y="127.0">16.5</text>
