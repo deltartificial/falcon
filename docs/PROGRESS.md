@@ -56,7 +56,7 @@ each merged into main once its CI is green, with output always byte-identical to
 The README table was updated after #66 (machine under load from other apps, so keygen is a
 little high); docs/COMPARE.md was last updated in #58 (main at 6101e65).
 
-## What was merged (#42 to #68)
+## What was merged (#42 to #69)
 
 | PR | Op | Change |
 | --- | --- | --- |
@@ -87,6 +87,7 @@ little high); docs/COMPARE.md was last updated in #58 (main at 6101e65).
 | #66 | sign | LDL writes d11 into the free half of the parent's g01; the children share one f0 |
 | #67 | docs | README table after #66; Bezout pass measurements |
 | #68 | sign | `ExpandedSigningKey`: the LDL tree built once at init (new type; SigningKey and the C ABI unchanged), sign -7 % |
+| #69 | sign | gaussian0 on the top limb only (12 lanes, 3-limb compare on a tie), two attempts per round: sign -7 % |
 
 ## Tried and rejected (do not redo without a new idea)
 
@@ -122,6 +123,11 @@ little high); docs/COMPARE.md was last updated in #58 (main at 6101e65).
   against the fixed-point computation of the reference, so a decision could differ.
 - Reordering candidate checks in keygen: already cheapest first; g is drawn only when f is
   invertible, so the order of draws cannot change.
+- Sampler, after #69: `next` is bound by instruction throughput, not by its latency chain.
+  Pairing the two `next` calls of a leaf (8 attempts at once, the second's at every offset the
+  first can leave it; exact) +9 %; one attempt per round +5.7 %, three a tie with two;
+  branch-free `reduce` (fcsel on the saturated conversion) +4 %; constants loaded from memory
+  instead of mov/movk, and `exactAttempt` taking scalars: neutral.
 - Bezout linear passes: factors hoisted out of the loop and the previous m limb kept in a
   register (neutral); products split at bit 62 with `extr` so that carries are i64 sums with
   no flags (exact, but +2.9 % keygen: 61 instructions per limb instead of 51).
@@ -170,9 +176,10 @@ Sign (~216 µs after #62; sampler `next` ~41 %, Keccak ~20 %, FFT split/merge ~2
    leaves no room for 90 kB more in `SigningKey`. Moving the C ABI and bindings to it is the
    owner's decision. Profile along the tree (Falcon-1024): `next` 52 %, Keccak squeeze 23 %,
    split 4.3 %, merge 3 %, addProductOfDifference 2.8 %, inverse FFT 2.1 %, verifyMu 1.9 %.
-5. Pairing the two `next` calls of a leaf (same inverse deviation): the second depends on the
-   first only through its offset in the stream, which is one of a few strides in the common
-   case; evaluating both sets of attempts at once would cut the serial chain.
+5. `next` after #69 (~49 % of signing along the tree): fewer instructions per attempt is what
+   pays (the gaussian0 rewrite gained 7 %). Keccak squeeze ~26 %, split 4.7 %, merge 3.7 %,
+   addProductOfDifference 2.7 %, compressedEncode 2.6 % (a branch-free 8-byte store version
+   measured -0.3 %), inverse FFT 2.5 %, verifyMu 1.9 %.
 
 Verify (~9 µs; Keccak ~33 %, NTT ~25 %, decoder ~21 %): mostly bound by the serial Keccak
 chain; the NTT could use lazy reduction in signed 16-bit lanes (same final values).
