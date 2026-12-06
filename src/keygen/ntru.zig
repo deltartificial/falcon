@@ -14,6 +14,8 @@ const small_words = [11]usize{ 1, 1, 2, 3, 4, 8, 14, 27, 53, 104, 207 };
 const large_words = [10]usize{ 1, 2, 3, 6, 11, 21, 40, 78, 155, 308 };
 const min_saved_depth = [11]u32{ 0, 0, 1, 2, 2, 2, 2, 2, 3, 3, 4 };
 const min_logn_subtract_ntt: u32 = 6;
+/// Highest degree at which the unreduced F is computed from products of integers.
+const direct_degree_max = 8;
 const word_window = [10]usize{ 1, 1, 2, 2, 2, 3, 3, 4, 5, 7 };
 const reduce_bits_by_logn = [11]u32{ 10, 10, 10, 10, 10, 10, 10, 10, 10, 9, 8 };
 const ortho_norm_bound: u64 = 72107278641426;
@@ -210,9 +212,52 @@ fn solveIntermediate(logn_top: u32, f: []const i8, g: []const i8, depth: u32, tm
     const fd_size = level.tlen * level.hn;
     copyWithin(tmp_u32, 0, fd_size, (level.llen + 2 * level.slen) * n);
     copyWithin(tmp_u32, fd_size, fd_size + 2 * level.slen * n, level.llen * n);
-    deeperFToRns(level, tmp_u32);
-    computeUnreducedF(level, tmp_u32);
+    if (n <= direct_degree_max) {
+        computeUnreducedFDirect(level, tmp_u32);
+    } else {
+        deeperFToRns(level, tmp_u32);
+        computeUnreducedF(level, tmp_u32);
+    }
     return reduceF(level, f, tmp_u32, tmp_fxr);
+}
+
+/// computeUnreducedF for small degrees, where F(x) = F'(x^2) * g(-x) mod x^n + 1 is cheaper as
+/// n * n / 2 products of integers than through llen primes and their reconstruction. The
+/// integers are exact, so F is the same.
+fn computeUnreducedFDirect(level: Level, tmp: []u32) void {
+    const n = level.n;
+    const slen = level.slen;
+    const tlen = level.tlen;
+    const big_ft = tmp[0 .. level.llen * n];
+    const fgt = tmp[level.llen * n ..][0 .. 2 * slen * n];
+    const fd = tmp[(level.llen + 2 * slen) * n ..][0 .. tlen * level.hn];
+    const work = tmp[(level.llen + 2 * slen) * n + tlen * level.hn ..];
+    std.debug.assert(work.len >= 2 * (tlen + slen) + n);
+    const igm = work[0..n];
+    for (0..slen) |i| {
+        const prime = mp.primes[i];
+        poly.makeInverseRoots(level.logn, prime.ig, prime.p, prime.p0i, igm);
+        poly.inverseNtt(level.logn, fgt[i * n ..][0..n], igm, prime.p, prime.p0i);
+        poly.inverseNtt(level.logn, fgt[(slen + i) * n ..][0..n], igm, prime.p, prime.p0i);
+    }
+    zint.rebuildCrt(fgt, slen, n, 2, true, work);
+    const gt = fgt[slen * n ..];
+    const f_magnitude = work[0..tlen];
+    const g_magnitude = work[tlen..][0..slen];
+    const product = work[tlen + slen ..][0 .. tlen + slen];
+    @memset(big_ft, 0);
+    for (0..level.hn) |j| {
+        const f_negative = zint.magnitude(f_magnitude, fd[j..], level.hn);
+        for (0..n) |i| {
+            const g_negative = zint.magnitude(g_magnitude, gt[i..], n);
+            zint.mulMagnitudes(product, f_magnitude, g_magnitude);
+            // The term F'_j * (-1)^i * g_i of x^(2j + i), negated when it wraps around x^n.
+            const index = 2 * j + i;
+            const wraps = index >= n;
+            const negative = (f_negative != g_negative) != ((i % 2 == 1) != wraps);
+            zint.addSigned(big_ft[if (wraps) index - n else index..], level.llen, n, product, negative);
+        }
+    }
 }
 
 const Scales = struct { fg: u32, x: u32 };

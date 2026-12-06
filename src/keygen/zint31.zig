@@ -308,6 +308,48 @@ pub fn rebuildCrt(xx: []u32, xlen: usize, n: usize, num_sets: usize, normalize_s
     }
 }
 
+/// |x| of `out.len` words at stride `stride` into out, contiguous; true when x is negative.
+pub fn magnitude(out: []u32, x: []const u32, stride: usize) bool {
+    const sign = x[(out.len - 1) * stride] >> 30;
+    const flip = (0 -% sign) >> 1;
+    var carry = sign;
+    for (out, 0..) |*word, j| {
+        const z = (x[j * stride] ^ flip) + carry;
+        word.* = z & word_mask;
+        carry = z >> word_bits;
+    }
+    return sign == 1;
+}
+
+/// out = a * b, of a.len + b.len words, a column of products at a time: the products of a column
+/// are summed in 128 bits, so carries run once per word of the result.
+pub fn mulMagnitudes(out: []u32, a: []const u32, b: []const u32) void {
+    std.debug.assert(out.len == a.len + b.len and a.len > 0 and b.len > 0);
+    var sum: u128 = 0;
+    for (out[0 .. out.len - 1], 0..) |*word, column| {
+        const first = column -| (b.len - 1);
+        const last = @min(column, a.len - 1);
+        if (first <= last) {
+            for (a[first .. last + 1], 0..) |aw, offset| sum += @as(u64, aw) * b[column - first - offset];
+        }
+        word.* = @as(u32, @truncate(sum)) & word_mask;
+        sum >>= word_bits;
+    }
+    out[out.len - 1] = @truncate(sum);
+}
+
+/// x += y, or x -= y when `negative`, modulo 2^(31 len), x of len words at stride `stride`.
+pub fn addSigned(x: []u32, len: usize, stride: usize, y: []const u32, negative: bool) void {
+    const flip: u32 = if (negative) word_mask else 0;
+    var carry: u32 = @intFromBool(negative);
+    for (0..len) |j| {
+        const yw = if (j < y.len) y[j] else 0;
+        const z = x[j * stride] + (yw ^ flip) + carry;
+        x[j * stride] = z & word_mask;
+        carry = z >> word_bits;
+    }
+}
+
 fn negate(a: []u32, ctl: u32) void {
     const m = ctl >> 1;
     var carry = ctl;
@@ -642,5 +684,39 @@ test "signed normalization on lanes matches the scalar one" {
         for (0..mp.lanes) |k| normZero(expected[k..], mp.lanes, modulus[0..len]);
         normZeroLanes(&words, mp.lanes, modulus[0..len]);
         try std.testing.expectEqualSlices(u32, expected[0 .. len * mp.lanes], words[0 .. len * mp.lanes]);
+    }
+}
+
+test "products, magnitudes and signed sums of integers" {
+    var prng = std.Random.DefaultPrng.init(0x31);
+    const random = prng.random();
+    var a: [40]u32 = undefined;
+    var b: [40]u32 = undefined;
+    var product: [80]u32 = undefined;
+    var expected: [80]u32 = undefined;
+    var x: [80]u32 = undefined;
+    var magnitude_words: [40]u32 = undefined;
+    for (0..500) |_| {
+        const a_len = random.intRangeAtMost(usize, 1, a.len);
+        const b_len = random.intRangeAtMost(usize, 1, b.len);
+        for (a[0..a_len]) |*word| word.* = random.int(u32) & word_mask;
+        for (b[0..b_len]) |*word| word.* = random.int(u32) & word_mask;
+        const len = a_len + b_len;
+        mulMagnitudes(product[0..len], a[0..a_len], b[0..b_len]);
+        @memset(expected[0..len], 0);
+        for (b[0..b_len], 0..) |bw, i| addMulSmall(expected[i..], 1, a[0..a_len], bw);
+        try std.testing.expectEqualSlices(u32, expected[0..len], product[0..len]);
+        // x + y - y and |x| for x of either sign.
+        for (x[0..len]) |*word| word.* = random.int(u32) & word_mask;
+        expected = x;
+        const negative = random.boolean();
+        addSigned(x[0..], len, 1, product[0..len], negative);
+        addSigned(x[0..], len, 1, product[0..len], !negative);
+        try std.testing.expectEqualSlices(u32, expected[0..len], x[0..len]);
+        const x_negative = magnitude(magnitude_words[0..a_len], a[0..], 1);
+        try std.testing.expectEqual(a[a_len - 1] >> 30 == 1, x_negative);
+        @memset(x[0..a_len], 0);
+        addSigned(x[0..], a_len, 1, magnitude_words[0..a_len], x_negative);
+        try std.testing.expectEqualSlices(u32, a[0..a_len], x[0..a_len]);
     }
 }
