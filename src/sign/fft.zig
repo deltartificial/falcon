@@ -188,7 +188,18 @@ pub fn mulOwnAdjoint(logn: u32, a: []f64) void {
 /// LDL decomposition of [[g00, g01], [adj(g01), g11]]; l10 overwrites g01, d11 overwrites g11.
 pub fn ldl(logn: u32, g00: []const f64, g01: []f64, g11: []f64) void {
     const hn = size(logn) >> 1;
-    for (0..hn) |i| {
+    var start: usize = 0;
+    while (start + pair_lanes <= hn) : (start += pair_lanes) {
+        const inverse_g00 = @as(Pair, @splat(1.0)) / @as(Pair, g00[start..][0..pair_lanes].*);
+        const g01_re: Pair = g01[start..][0..pair_lanes].*;
+        const g01_im: Pair = g01[start + hn ..][0..pair_lanes].*;
+        const mu_re = g01_re * inverse_g00;
+        const mu_im = g01_im * inverse_g00;
+        g11[start..][0..pair_lanes].* = @as(Pair, g11[start..][0..pair_lanes].*) - (mu_re * g01_re + mu_im * g01_im);
+        g01[start..][0..pair_lanes].* = mu_re;
+        g01[start + hn ..][0..pair_lanes].* = -mu_im;
+    }
+    for (start..hn) |i| {
         const inverse_g00 = 1.0 / g00[i];
         const g01_re = g01[i];
         const g01_im = g01[i + hn];
@@ -200,12 +211,52 @@ pub fn ldl(logn: u32, g00: []const f64, g01: []f64, g11: []f64) void {
     }
 }
 
+/// Coefficients of split, merge and splitSelfAdjoint handled together: the same operations on
+/// each lane, so the same values.
+const pair_lanes = 2;
+const Pair = @Vector(pair_lanes, f64);
+const Quad = @Vector(2 * pair_lanes, f64);
+const even_lanes = [pair_lanes]i32{ 0, 2 };
+const odd_lanes = [pair_lanes]i32{ 1, 3 };
+const interleave_lanes = [2 * pair_lanes]i32{ 0, -1, 1, -2 };
+
+inline fn evens(x: Quad) Pair {
+    return @shuffle(f64, x, undefined, even_lanes);
+}
+
+inline fn odds(x: Quad) Pair {
+    return @shuffle(f64, x, undefined, odd_lanes);
+}
+
+inline fn interleave(low: Pair, high: Pair) Quad {
+    return @shuffle(f64, low, high, interleave_lanes);
+}
+
 /// Split f into f0, f1 with f = f0(x^2) + x*f1(x^2) (FFT representation).
 pub fn split(logn: u32, f0: []f64, f1: []f64, f: []const f64) void {
     std.debug.assert(logn >= 2);
     const hn = size(logn) >> 1;
     const qn = hn >> 1;
-    for (0..qn) |i| {
+    const half: Pair = @splat(0.5);
+    var start: usize = 0;
+    while (start + pair_lanes <= qn) : (start += pair_lanes) {
+        const re: Quad = f[start << 1 ..][0 .. 2 * pair_lanes].*;
+        const im: Quad = f[(start << 1) + hn ..][0 .. 2 * pair_lanes].*;
+        const s: Quad = gm[(start + hn) << 1 ..][0 .. 2 * pair_lanes].*;
+        const a_re = evens(re);
+        const b_re = odds(re);
+        const a_im = evens(im);
+        const b_im = odds(im);
+        const s_re = evens(s);
+        const s_im = odds(s);
+        f0[start..][0..pair_lanes].* = (a_re + b_re) * half;
+        f0[start + qn ..][0..pair_lanes].* = (a_im + b_im) * half;
+        const v_re = a_re - b_re;
+        const v_im = a_im - b_im;
+        f1[start..][0..pair_lanes].* = (v_re * s_re + v_im * s_im) * half;
+        f1[start + qn ..][0..pair_lanes].* = (v_re * -s_im + v_im * s_re) * half;
+    }
+    for (start..qn) |i| {
         const a_re = f[i << 1];
         const b_re = f[(i << 1) + 1];
         const a_im = f[(i << 1) + hn];
@@ -226,7 +277,19 @@ pub fn splitSelfAdjoint(logn: u32, f0: []f64, f1: []f64, f: []const f64) void {
     std.debug.assert(logn >= 2);
     const hn = size(logn) >> 1;
     const qn = hn >> 1;
-    for (0..qn) |i| {
+    const half: Pair = @splat(0.5);
+    var start: usize = 0;
+    while (start + pair_lanes <= qn) : (start += pair_lanes) {
+        const re: Quad = f[start << 1 ..][0 .. 2 * pair_lanes].*;
+        const s: Quad = gm[(start + hn) << 1 ..][0 .. 2 * pair_lanes].*;
+        const a_re = evens(re);
+        const b_re = odds(re);
+        f0[start..][0..pair_lanes].* = half * (a_re + b_re);
+        f0[start + qn ..][0..pair_lanes].* = @splat(0.0);
+        f1[start..][0..pair_lanes].* = (half * (a_re - b_re)) * evens(s);
+        f1[start + qn ..][0..pair_lanes].* = (half * (b_re - a_re)) * odds(s);
+    }
+    for (start..qn) |i| {
         const a_re = f[i << 1];
         const b_re = f[(i << 1) + 1];
         const s_re = gm[(i + hn) << 1];
@@ -243,7 +306,23 @@ pub fn merge(logn: u32, f: []f64, f0: []const f64, f1: []const f64) void {
     std.debug.assert(logn >= 2);
     const hn = size(logn) >> 1;
     const qn = hn >> 1;
-    for (0..qn) |i| {
+    var start: usize = 0;
+    while (start + pair_lanes <= qn) : (start += pair_lanes) {
+        const a_re: Pair = f0[start..][0..pair_lanes].*;
+        const a_im: Pair = f0[start + qn ..][0..pair_lanes].*;
+        const b_re: Pair = f1[start..][0..pair_lanes].*;
+        const b_im: Pair = f1[start + qn ..][0..pair_lanes].*;
+        const s: Quad = gm[(start + hn) << 1 ..][0 .. 2 * pair_lanes].*;
+        const s_re = evens(s);
+        const s_im = odds(s);
+        const c0 = s_re * b_re;
+        const c1 = s_im * b_im;
+        const d0 = s_re * b_im;
+        const d1 = s_im * b_re;
+        f[start << 1 ..][0 .. 2 * pair_lanes].* = interleave((c0 - c1) + a_re, (c1 - c0) + a_re);
+        f[(start << 1) + hn ..][0 .. 2 * pair_lanes].* = interleave((d0 + d1) + a_im, -(d1 + d0) + a_im);
+    }
+    for (start..qn) |i| {
         const a_re = f0[i];
         const a_im = f0[i + qn];
         const b_re = f1[i];
