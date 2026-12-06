@@ -16,6 +16,7 @@ const shake = @import("shake.zig");
 pub const HashIdentifier = hash.HashIdentifier;
 pub const KeygenScratch = keygen.Scratch;
 pub const SigningKey = sign.SigningKey;
+pub const ExpandedSigningKey = sign.ExpandedSigningKey;
 pub const VerifyingKey = verify.VerifyingKey;
 pub const generate = keygen.generate;
 pub const verifyBatch = batch.verifyBatch;
@@ -37,6 +38,7 @@ const known_answers = @embedFile("vectors/kat.txt");
 
 var kat_scratch: keygen.Scratch = undefined;
 var kat_signing_key: sign.SigningKey = undefined;
+var kat_expanded_key: sign.ExpandedSigningKey = undefined;
 
 fn katRun(logn: u32, index: u32, digest: *[32]u8) !void {
     var seed: [5]u8 = undefined;
@@ -60,6 +62,10 @@ fn katRun(logn: u32, index: u32, digest: *[32]u8) !void {
     const id = if (index % 2 == 0) HashIdentifier.raw else HashIdentifier.sha3_256;
     const message: []const u8 = if (index % 2 == 0) "message" else &prehashed;
     try kat_signing_key.sign(&signing_seed, "domain", id, message, sig);
+    var signature_along_tree: [signatureSize(logn_1024)]u8 = undefined;
+    try kat_expanded_key.init(sk);
+    try kat_expanded_key.sign(&signing_seed, "domain", id, message, signature_along_tree[0..sig.len]);
+    try std.testing.expectEqualSlices(u8, sig, signature_along_tree[0..sig.len]);
     const verifying_key = try VerifyingKey.decode(vk);
     try std.testing.expect(try verifying_key.verify(sig, "domain", id, message));
     var sha3 = std.crypto.hash.sha3.Sha3_256.init(.{});

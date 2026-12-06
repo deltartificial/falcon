@@ -7,6 +7,7 @@ const verify_iterations: usize = 20_000;
 
 var scratch: falcon.KeygenScratch = undefined;
 var signing_key: falcon.SigningKey = undefined;
+var expanded_key: falcon.ExpandedSigningKey = undefined;
 
 fn microseconds(elapsed: u64, iterations: usize) f64 {
     std.debug.assert(iterations > 0);
@@ -39,6 +40,16 @@ fn run(out: *std.Io.Writer, logn: u32) !void {
         try signing_key.sign(&randomness, "", .raw, "message", sig);
     }
     const sign_time = timer.read();
+    timer.reset();
+    try expanded_key.init(sk);
+    const expand_time = timer.read();
+    timer.reset();
+    for (0..sign_iterations) |index| {
+        randomness[0] = @truncate(index);
+        randomness[1] = @truncate(index >> 8);
+        try expanded_key.sign(&randomness, "", .raw, "message", sig);
+    }
+    const expanded_sign_time = timer.read();
     const key = try falcon.VerifyingKey.decode(vk);
     var accepted: usize = 0;
     timer.reset();
@@ -54,6 +65,11 @@ fn run(out: *std.Io.Writer, logn: u32) !void {
         microseconds(decode_time, 1),
         microseconds(sign_time, sign_iterations),
         microseconds(verify_time, verify_iterations),
+    });
+    try out.print("{s:<12} expanded key: decode {d:>6.1} us   sign {d:>7.1} us\n", .{
+        "",
+        microseconds(expand_time, 1),
+        microseconds(expanded_sign_time, sign_iterations),
     });
 }
 
