@@ -7,15 +7,11 @@ const Fxr = fxp.Fxr;
 const reverse_bits = 10;
 const word_bits = 31;
 const word_mask: u32 = (1 << word_bits) - 1;
-/// Longest F in words at any level (large_words of ntru.zig).
-const large_words_max = 308;
-/// Words of the shifted f in subScaledConvolution: degree times the words of F above the shift,
-/// at most 16 * 40 at the levels that subtract without the NTT.
-const convolution_words_max = 1024;
 /// Highest degree that subtracts without the NTT (ntru.min_logn_subtract_ntt is 6).
 const convolution_degree_max = 32;
-/// Words of F summed together in registers by subScaledConvolution.
-const convolution_block = 8;
+/// Partial sums of subScaledConvolution: degree times the words of F, at most 32 * 21 and
+/// 2 * 308 at the levels that subtract without the NTT.
+const convolution_sums_max = 1024;
 
 inline fn degree(logn: u32) usize {
     return @as(usize, 1) << @intCast(logn);
@@ -327,10 +323,14 @@ pub fn subScaled(logn: u32, big_f: []u32, big_len: usize, f: []const u32, flen_f
     const flen = @min(flen_full, big_len - split.quotient);
     const n = degree(logn);
     if (subScaledConvolution(n, big_f, big_len, f, flen, k, split.quotient, split.remainder)) return;
+    subScaledRows(n, big_f, big_len, f, flen, k, split.quotient, split.remainder);
+}
+
+fn subScaledRows(n: usize, big_f: []u32, big_len: usize, f: []const u32, flen: usize, k: []const u32, sch: u32, scl: u32) void {
     for (0..n) |i| {
         const kf: i32 = @bitCast(0 -% k[i]);
-        zint.addScaledMulSmallRow(big_f[i..], big_len, f, flen, n, n - i, kf, split.quotient, split.remainder);
-        zint.addScaledMulSmallRow(big_f, big_len, f[n - i ..], flen, n, i, 0 -% kf, split.quotient, split.remainder);
+        zint.addScaledMulSmallRow(big_f[i..], big_len, f, flen, n, n - i, kf, sch, scl);
+        zint.addScaledMulSmallRow(big_f, big_len, f[n - i ..], flen, n, i, 0 -% kf, sch, scl);
     }
 }
 
@@ -340,72 +340,60 @@ pub fn subScaled(logn: u32, big_f: []u32, big_len: usize, f: []const u32, flen_f
 /// first rounds of a reduction, where subtracting row by row is faster than splitting k).
 fn subScaledConvolution(n: usize, big_f: []u32, big_len: usize, f: []const u32, flen: usize, k: []const u32, sch: u32, scl: u32) bool {
     std.debug.assert(flen > 0 and sch < big_len and scl < word_bits);
-    const words = big_len - sch;
-    if (n * words > convolution_words_max or n > convolution_degree_max) return false;
+    if (n > convolution_degree_max or n * (big_len - sch) > convolution_sums_max) return false;
     var k_max: u64 = 0;
     for (k[0..n]) |x| k_max = @max(k_max, @abs(@as(i64, @as(i32, @bitCast(x)))));
     if (k_max * n >= (1 << word_bits)) return false;
-    // f shifted left by scl bits, sign-extended to `words` words; column j at shifted[j * words ..].
-    var shifted_storage: [convolution_words_max]i32 = undefined;
-    const shifted = shifted_storage[0 .. n * words];
-    const back_shift: u5 = @intCast(word_bits - scl);
-    for (0..n) |j| {
-        const ysign = (0 -% (f[(flen - 1) * n + j] >> 30)) >> 1;
-        var carried: u32 = 0;
-        for (shifted[j * words ..][0..words], 0..) |*word, w| {
-            const wy = if (w < flen) f[w * n + j] else ysign;
-            word.* = @bitCast(((wy << @intCast(scl)) & word_mask) | carried);
-            carried = wy >> back_shift;
-        }
-    }
-    std.debug.assert(words <= large_words_max);
-    var sums_storage: [large_words_max]i64 = undefined;
-    const sums = sums_storage[0..words];
-    for (0..n) |t| {
-        // |k| < 2^31 / n here, so the negation stays in i32 and the products are the widening
-        // 32 x 32 -> 64-bit multiply-adds of NEON. The sums of a block stay in registers over all
-        // n terms.
-        var factors: [convolution_degree_max]i32 = undefined;
-        var columns: [convolution_degree_max]usize = undefined;
-        for (0..n) |i| {
-            const factor: i32 = @bitCast(k[i]);
-            const wraps = i > t;
-            factors[i] = if (wraps) factor else -factor;
-            columns[i] = (if (wraps) n + t - i else t - i) * words;
-        }
-        var word_index: usize = 0;
-        while (word_index + convolution_block <= words) : (word_index += convolution_block) {
-            sumBlock(convolution_block, sums, shifted, factors[0..n], columns[0..n], word_index);
-        }
-        const half_block = convolution_block / 2;
-        if (word_index + half_block <= words) {
-            sumBlock(half_block, sums, shifted, factors[0..n], columns[0..n], word_index);
-            word_index += half_block;
-        }
-        for (word_index..words) |tail| {
-            var sum: i64 = 0;
-            for (factors[0..n], columns[0..n]) |factor, column| sum += @as(i64, factor) * @as(i64, shifted[column + tail]);
-            sums[tail] = sum;
-        }
-        var carry: i64 = 0;
-        for (sums, 0..) |sum, w| {
-            const target = &big_f[(sch + w) * n + t];
-            const z = sum + target.* + carry;
-            target.* = @as(u32, @truncate(@as(u64, @bitCast(z)))) & word_mask;
-            carry = z >> word_bits;
-        }
+    switch (n) {
+        inline 2, 4, 8, 16, 32 => |degree_n| convolutionOfDegree(degree_n, big_f, big_len, f, flen, k, sch, scl),
+        else => return false,
     }
     return true;
 }
 
-/// The sums of subScaledConvolution for `width` words of F from `start`.
-inline fn sumBlock(comptime width: usize, sums: []i64, shifted: []const i32, factors: []const i32, columns: []const usize, start: usize) void {
-    var block: @Vector(width, i64) = @splat(0);
-    for (factors, columns) |factor, column| {
-        const word: @Vector(width, i32) = shifted[column + start ..][0..width].*;
-        block += @as(@Vector(width, i64), word) * @as(@Vector(width, i64), @splat(factor));
+/// subScaledConvolution for degree n, one word of every coefficient of F at a time: the words of
+/// f shifted left by scl bits, as a vector over the coefficients, times the negacyclic rotations
+/// of -k, summed in 64 bits and carried on every coefficient at once.
+fn convolutionOfDegree(comptime n: usize, big_f: []u32, big_len: usize, f: []const u32, flen: usize, k: []const u32, sch: u32, scl: u32) void {
+    const Words = @Vector(n, u32);
+    const Factors = @Vector(n, i32);
+    const Sums = @Vector(n, i64);
+    // Column j of the product: rotation[j][t] multiplies word j of f into coefficient t of F.
+    var rotation: [n]Factors = undefined;
+    for (0..n) |j| {
+        for (0..n) |t| {
+            const factor: i32 = @bitCast(k[if (t >= j) t - j else n + t - j]);
+            rotation[j][t] = if (t >= j) -factor else factor;
+        }
     }
-    sums[start..][0..width].* = block;
+    const mask: Words = @splat(word_mask);
+    const shift: @Vector(n, u5) = @splat(@intCast(scl));
+    const back_shift: @Vector(n, u5) = @splat(@intCast(word_bits - scl));
+    const top: Words = f[(flen - 1) * n ..][0..n].*;
+    const sign_words = (@as(Words, @splat(0)) -% (top >> @splat(30))) >> @splat(1);
+    const words = big_len - sch;
+    std.debug.assert(n * words <= convolution_sums_max);
+    var partial_storage: [convolution_sums_max]i64 = undefined;
+    var previous: Words = @splat(0);
+    for (0..words) |w| {
+        const current: Words = if (w < flen) f[w * n ..][0..n].* else sign_words;
+        const shifted: Factors = @bitCast(((current << shift) & mask) | (previous >> back_shift));
+        previous = current;
+        var sum: Sums = @as(Sums, big_f[(sch + w) * n ..][0..n].*);
+        inline for (0..n) |j| sum += @as(Sums, @splat(shifted[j])) * @as(Sums, rotation[j]);
+        partial_storage[w * n ..][0..n].* = sum;
+    }
+    // The carries alone are serial: one add and one shift per word.
+    var carry: [n]i64 = @splat(0);
+    for (0..words) |w| {
+        const sum = partial_storage[w * n ..][0..n];
+        const target = big_f[(sch + w) * n ..][0..n];
+        inline for (0..n) |t| {
+            const z = sum[t] + carry[t];
+            target[t] = @as(u32, @truncate(@as(u64, @bitCast(z)))) & word_mask;
+            carry[t] = z >> word_bits;
+        }
+    }
 }
 
 pub fn subScaledNtt(logn: u32, big_f: []u32, big_len: usize, f: []const u32, flen: usize, k: []const u32, sc: u32, tmp: []u32) void {
@@ -560,5 +548,30 @@ test "the root tables hold the powers at bit-reversed positions" {
                 x = mp.mmul(x, root, prime.p, prime.p0i);
             }
         }
+    }
+}
+
+test "the convolution subtracts as the rows do" {
+    var prng = std.Random.DefaultPrng.init(0x5ca1ed);
+    const random = prng.random();
+    var expected: [convolution_sums_max + 64]u32 = undefined;
+    var actual: [convolution_sums_max + 64]u32 = undefined;
+    var f: [convolution_sums_max]u32 = undefined;
+    var k: [convolution_degree_max]u32 = undefined;
+    for (0..400) |_| {
+        const logn = random.intRangeAtMost(u32, 1, 5);
+        const n = degree(logn);
+        const big_len = random.intRangeAtMost(usize, 1, convolution_sums_max / n);
+        const sch = random.uintLessThan(u32, @intCast(big_len));
+        const scl = random.uintLessThan(u32, word_bits);
+        const flen = random.intRangeAtMost(usize, 1, big_len - sch);
+        for (expected[0 .. big_len * n]) |*word| word.* = random.int(u32) & word_mask;
+        for (f[0 .. flen * n]) |*word| word.* = random.int(u32) & word_mask;
+        const bound: i32 = @intCast(((1 << word_bits) - 1) / n);
+        for (k[0..n]) |*x| x.* = @bitCast(random.intRangeAtMost(i32, -bound, bound));
+        actual = expected;
+        try std.testing.expect(subScaledConvolution(n, &actual, big_len, &f, flen, &k, sch, scl));
+        subScaledRows(n, &expected, big_len, &f, flen, &k, sch, scl);
+        try std.testing.expectEqualSlices(u32, expected[0 .. big_len * n], actual[0 .. big_len * n]);
     }
 }
