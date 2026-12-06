@@ -307,12 +307,7 @@ pub const Sampler = struct {
             self.sampleLevel(logn - 1, w0, w1, g11[0..hn], g11[hn..n], g01[hn..n], tmp[2 * n ..]);
             fft.merge(logn, z1, w0, w1);
         }
-        const w = tmp[n .. 2 * n];
-        @memcpy(w, t1[0..n]);
-        fft.sub(logn, w, z1);
-        @memcpy(t1[0..n], z1);
-        fft.mul(logn, l10, w);
-        fft.add(logn, t0, l10);
+        addProductOfDifference(logn, t0, l10, t1, z1);
 
         const w0 = tmp[0..hn];
         const w1 = tmp[hn..n];
@@ -350,6 +345,22 @@ pub const Sampler = struct {
         t0[1] = @floatFromInt(self.next(x1, left_leaf));
     }
 };
+
+/// t0 += l10 * (t1 - z1) and then t1 = z1, in one pass: per element the operations, and so the
+/// doubles, of fft.sub, fft.mul and fft.add on copies.
+fn addProductOfDifference(logn: u32, t0: []f64, l10: []const f64, t1: []f64, z1: []const f64) void {
+    const hn = @as(usize, 1) << @intCast(logn - 1);
+    for (0..hn) |i| {
+        const w_re = t1[i] - z1[i];
+        const w_im = t1[i + hn] - z1[i + hn];
+        const l_re = l10[i];
+        const l_im = l10[i + hn];
+        t0[i] += l_re * w_re - l_im * w_im;
+        t0[i + hn] += l_im * w_re + l_re * w_im;
+        t1[i] = z1[i];
+        t1[i + hn] = z1[i + hn];
+    }
+}
 
 fn splitSelfAdjointInPlace(logn: u32, g: []f64, tmp: []f64) void {
     const n = @as(usize, 1) << @intCast(logn);
