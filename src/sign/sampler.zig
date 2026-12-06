@@ -85,8 +85,9 @@ const bernoulli_bytes = 8;
 const attempt_bytes_max = gaussian_bytes + bernoulli_bytes;
 /// Bytes of an attempt decided on its first Bernoulli byte (all but 1 in 256).
 const attempt_stride = gaussian_bytes + 1;
-/// Two attempts are evaluated together, the second where it starts if the first takes one stride.
-const window_bytes = attempt_stride + attempt_bytes_max;
+/// Attempts evaluated together, each where it starts if the ones before take one stride each.
+const attempts_per_round = 3;
+const window_bytes = (attempts_per_round - 1) * attempt_stride + attempt_bytes_max;
 
 comptime {
     std.debug.assert(window_bytes <= Prng.reserve_max);
@@ -226,16 +227,21 @@ pub const Sampler = struct {
         while (round < rejections_max and !self.exhausted) {
             self.prng.reserve(window_bytes);
             const window = self.prng.peek(window_bytes);
-            const first = attempt(window[0..attempt_bytes_max], r, dss, ccs);
-            const second = attempt(window[attempt_stride..][0..attempt_bytes_max], r, dss, ccs);
-            if (round + 1 < rejections_max and first.length == attempt_stride and second.length == attempt_stride) {
-                self.prng.skip(attempt_stride);
-                if (first.accepted) return @as(i32, @truncate(s)) +% first.z;
-                self.prng.skip(attempt_stride);
-                if (second.accepted) return @as(i32, @truncate(s)) +% second.z;
-                round += 2;
+            var results: [attempts_per_round]Attempt = undefined;
+            inline for (&results, 0..) |*result, index| {
+                result.* = attempt(window[index * attempt_stride ..][0..attempt_bytes_max], r, dss, ccs);
+            }
+            var whole = round + attempts_per_round <= rejections_max;
+            inline for (results) |result| whole = whole and result.length == attempt_stride;
+            if (whole) {
+                inline for (results) |result| {
+                    self.prng.skip(attempt_stride);
+                    if (result.accepted) return @as(i32, @truncate(s)) +% result.z;
+                }
+                round += attempts_per_round;
                 continue;
             }
+            const first = results[0];
             self.prng.skip(first.length);
             if (first.accepted) return @as(i32, @truncate(s)) +% first.z;
             round += 1;

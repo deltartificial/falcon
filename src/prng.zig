@@ -6,7 +6,7 @@ pub const Prng = struct {
     const block_size: usize = 136;
     const blocks_per_refill: usize = 4;
     /// Most bytes a caller may reserve before reading them with the `take` functions.
-    pub const reserve_max: usize = 32;
+    pub const reserve_max: usize = 64;
     const capacity = block_size * blocks_per_refill + reserve_max;
 
     shake: Shake256,
