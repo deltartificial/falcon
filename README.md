@@ -9,8 +9,8 @@ Keys and signatures are byte-identical to the reference vectors; every signature
 
 | Apple M1 Max (64 GB), ReleaseFast | Key pair | Sign   | Verify |
 | --------------------------------- | -------- | ------ | ------ |
-| Falcon-512                        | 1.3 ms   | 119 µs | 4.8 µs |
-| Falcon-1024                       | 5.8 ms   | 237 µs | 9.2 µs |
+| Falcon-512                        | 0.74 ms  | 116 µs | 4.7 µs |
+| Falcon-1024                       | 2.7 ms   | 233 µs | 8.9 µs |
 
 `zig build bench -Doptimize=ReleaseFast`, one thread.
 
@@ -26,11 +26,11 @@ Against other implementations on the same M1 Max, same seeds, one thread ([docs/
 
 | Median, µs | Key pair 512 | Sign 512 | Verify 512 | Key pair 1024 | Sign 1024 | Verify 1024 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| This library | 1,106 | 118 | 4.8 | 5,584 | 235 | 9.3 |
-| fn-dsa 0.4.0 (Rust) | 3,150 | 154 | 17.1 | 16,520 | 305 | 33.5 |
-| Falcon reference C, `sign_tree` | 4,961 | 136 | 13.0 | 15,074 | 269 | 26.6 |
-| PQClean aarch64 | 4,640 | 148 | 21.7 | 15,950 | 296 | 42.9 |
-| liboqs 0.16.0 | 4,603 | 149 | 23.4 | 15,821 | 299 | 46.3 |
+| This library | 584 | 116 | 4.6 | 2,499 | 231 | 9.1 |
+| fn-dsa 0.4.0 (Rust) | 3,135 | 154 | 17.1 | 16,471 | 305 | 33.5 |
+| Falcon reference C, `sign_tree` | 4,934 | 136 | 13.0 | 15,081 | 269 | 26.6 |
+| PQClean aarch64 | 4,645 | 148 | 21.7 | 15,966 | 297 | 42.9 |
+| liboqs 0.16.0 | 4,609 | 150 | 23.4 | 15,807 | 299 | 46.3 |
 
 This library verifies every signature before releasing it; the others do not.
 
