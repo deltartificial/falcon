@@ -7,7 +7,7 @@ Median time per operation on one thread, lower is better, linear axes from zero.
 
 ## apple-m1-max-macos-arm64
 
-Apple M1 Max, 10 logical (8 performance, 2 efficiency) cores, macOS 15.7.4, commit `6101e65d41c0`, 2026-12-06T11:53:37Z. 30 samples after 10 warm-up, fastest of 3 copies; load average 1.88 before, 3.26 after.
+Apple M1 Max, 10 logical (8 performance, 2 efficiency) cores, macOS 15.7.4, commit `fc747a02a9c3`, 2026-12-06T21:34:55Z. 30 samples after 10 warm-up, fastest of 5 copies; load average 4.62 before, 4.57 after.
 
 Toolchains: zig 0.15.2, cc Apple clang version 17.0.0 (clang-1700.4.4.1), rustc rustc 1.101.0-nightly (3e92e1a2d 2026-11-01), cmake 4.4.4.
 
@@ -29,17 +29,17 @@ Median µs per operation (ratio to this library):
 
 | Implementation | keygen 512 | keygen 1024 | sign 512 | sign 1024 | verify 512 | verify 1024 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| This library (`zig`) | 584 | 2,499 | 116 | 231 | 4.61 | 9.07 |
-| This library, unhardened (`zig-unhardened`) |  |  | 108 (0.93×) | 215 (0.93×) |  |  |
-| fn-dsa (Rust) (`fn-dsa`) | 3,135 (5.37×) | 16,471 (6.59×) | 154 (1.33×) | 305 (1.32×) | 17.1 (3.71×) | 33.5 (3.70×) |
-| Reference, tree (`falcon-ref-tree`) | 4,934 (8.45×) | 15,081 (6.04×) | 136 (1.18×) | 269 (1.16×) | 13.0 (2.82×) | 26.6 (2.93×) |
-| Reference, dyn (`falcon-ref`) | 4,961 (8.50×) | 15,061 (6.03×) | 201 (1.74×) | 403 (1.74×) | 13.0 (2.82×) | 26.7 (2.94×) |
-| PQClean aarch64 (`pqclean-aarch64`) | 4,645 (7.96×) | 15,966 (6.39×) | 148 (1.28×) | 297 (1.28×) | 21.7 (4.71×) | 42.9 (4.73×) |
-| PQClean padded aarch64 (`pqclean-padded-aarch64`) | 4,635 (7.94×) | 15,977 (6.39×) | 148 (1.28×) | 296 (1.28×) | 21.7 (4.72×) | 43.0 (4.74×) |
-| liboqs (`liboqs`) | 4,609 (7.89×) | 15,807 (6.33×) | 150 (1.30×) | 299 (1.29×) | 23.4 (5.08×) | 46.3 (5.11×) |
-| liboqs padded (`liboqs-padded`) | 4,604 (7.89×) | 15,827 (6.33×) | 150 (1.30×) | 300 (1.30×) | 23.4 (5.08×) | 46.3 (5.11×) |
-| PQClean clean (`pqclean-clean`) | 9,378 (16.07×) | 32,199 (12.89×) | 3,006 (26.00×) | 6,541 (28.29×) | 27.8 (6.04×) | 55.8 (6.15×) |
-| PQClean padded clean (`pqclean-padded-clean`) | 9,384 (16.08×) | 32,304 (12.93×) | 3,006 (26.00×) | 6,542 (28.29×) | 27.8 (6.04×) | 55.6 (6.14×) |
+| This library (`zig`) | 570 | 2,364 | 96.8 | 193 | 4.44 | 8.76 |
+| This library, unhardened (`zig-unhardened`) |  |  | 91.0 (0.94×) | 181 (0.94×) |  |  |
+| fn-dsa (Rust) (`fn-dsa`) | 3,135 (5.50×) | 16,471 (6.97×) | 154 (1.59×) | 305 (1.58×) | 17.1 (3.84×) | 33.5 (3.83×) |
+| Reference, tree (`falcon-ref-tree`) | 4,934 (8.66×) | 15,081 (6.38×) | 136 (1.40×) | 269 (1.39×) | 13.0 (2.92×) | 26.6 (3.04×) |
+| Reference, dyn (`falcon-ref`) | 4,961 (8.71×) | 15,061 (6.37×) | 201 (2.08×) | 403 (2.08×) | 13.0 (2.92×) | 26.7 (3.05×) |
+| PQClean aarch64 (`pqclean-aarch64`) | 4,645 (8.15×) | 15,966 (6.75×) | 148 (1.53×) | 297 (1.53×) | 21.7 (4.88×) | 42.9 (4.90×) |
+| PQClean padded aarch64 (`pqclean-padded-aarch64`) | 4,635 (8.14×) | 15,977 (6.76×) | 148 (1.53×) | 296 (1.53×) | 21.7 (4.89×) | 43.0 (4.91×) |
+| liboqs (`liboqs`) | 4,609 (8.09×) | 15,807 (6.69×) | 150 (1.55×) | 299 (1.55×) | 23.4 (5.26×) | 46.3 (5.29×) |
+| liboqs padded (`liboqs-padded`) | 4,604 (8.08×) | 15,827 (6.69×) | 150 (1.55×) | 300 (1.55×) | 23.4 (5.27×) | 46.3 (5.29×) |
+| PQClean clean (`pqclean-clean`) | 9,378 (16.46×) | 32,199 (13.62×) | 3,006 (31.04×) | 6,541 (33.82×) | 27.8 (6.26×) | 55.8 (6.37×) |
+| PQClean padded clean (`pqclean-padded-clean`) | 9,384 (16.47×) | 32,304 (13.66×) | 3,006 (31.04×) | 6,542 (33.83×) | 27.8 (6.26×) | 55.6 (6.35×) |
 
 ## apple-m4-pro-macos-arm64
 

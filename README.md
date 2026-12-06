@@ -9,12 +9,12 @@ Keys and signatures are byte-identical to the reference vectors; every signature
 
 | Apple M1 Max (64 GB), ReleaseFast | Key pair | Sign   | Verify |
 | --------------------------------- | -------- | ------ | ------ |
-| Falcon-512                        | 0.63 ms  | 95 µs  | 4.4 µs |
-| Falcon-1024                       | 2.5 ms   | 194 µs | 8.6 µs |
+| Falcon-512                        | 0.57 ms  | 97 µs  | 4.4 µs |
+| Falcon-1024                       | 2.4 ms   | 193 µs | 8.8 µs |
 
-`zig build bench -Doptimize=ReleaseFast`, one thread. `ExpandedSigningKey` keeps the LDL tree of
-the key (about 90 kB more) and signs in 89 µs (Falcon-512) and 179 µs (Falcon-1024), with the
-same signatures.
+Medians of `bench/compare/run`, one thread, the row "This library" of the comparison below.
+`ExpandedSigningKey` keeps the LDL tree of the key (about 90 kB more) and signs 6 to 8 % faster
+(`zig build bench -Doptimize=ReleaseFast`), with the same signatures.
 
 The same keys and signatures, byte for byte, on x86_64 and arm64, Linux, macOS and Windows, with
 and without AVX and FMA: the fixed vectors of `vectors/` and fresh ones from the `fn-dsa`
@@ -28,7 +28,7 @@ Against other implementations on the same M1 Max, same seeds, one thread ([docs/
 
 | Median, µs | Key pair 512 | Sign 512 | Verify 512 | Key pair 1024 | Sign 1024 | Verify 1024 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| This library | 584 | 116 | 4.6 | 2,499 | 231 | 9.1 |
+| This library | 570 | 97 | 4.4 | 2,364 | 193 | 8.8 |
 | fn-dsa 0.4.0 (Rust) | 3,135 | 154 | 17.1 | 16,471 | 305 | 33.5 |
 | Falcon reference C, `sign_tree` | 4,934 | 136 | 13.0 | 15,081 | 269 | 26.6 |
 | PQClean aarch64 | 4,645 | 148 | 21.7 | 15,966 | 297 | 42.9 |

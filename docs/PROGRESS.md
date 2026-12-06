@@ -53,13 +53,14 @@ each merged into main once its CI is green, with output always byte-identical to
 | Main after #71 (bench, median of 3) | ~631 | ~95 | ~4.4 | ~2,571 | ~194 | ~8.6 |
 | Main after #72 (bench, median of 3) | ~628 | | | ~2,527 | | |
 | Same, ExpandedSigningKey | | ~89 | | | ~179 | |
+| Main after #75, `bench/compare/run` medians (README) | 570 | 97 | 4.44 | 2,364 | 193 | 8.76 |
 | Owner's M4 Pro figures | 1,600 | 102 | 6.2 | 8,100 | 203 | 12 |
 | fn-dsa 0.4.0 (reference) | 3,135 | 154 | 17.1 | 16,471 | 305 | 33.5 |
 
 The README table is updated in every performance PR (last: #72); it was updated after #66 (machine under load from other apps, so keygen is a
 little high); docs/COMPARE.md was last updated in #58 (main at 6101e65).
 
-## What was merged (#42 to #75)
+## What was merged (#42 to #76)
 
 | PR | Op | Change |
 | --- | --- | --- |
@@ -91,6 +92,7 @@ little high); docs/COMPARE.md was last updated in #58 (main at 6101e65).
 | #67 | docs | README table after #66; Bezout pass measurements |
 | #68 | sign | `ExpandedSigningKey`: the LDL tree built once at init (new type; SigningKey and the C ABI unchanged), sign -7 % |
 | #69 | sign | gaussian0 on the top limb only (12 lanes, 3-limb compare on a tie), two attempts per round: sign -7 % |
+| #76 | verify | s1's subtraction, conversions and norm in one pass: verify -0.5 % |
 | #75 | verify | the product by h and the inverse NTT share one scaling: 2^32 / 2^logn at the end instead of a product by 2^32 mod q per coefficient: verify -1 % |
 | #74 | verify | mq inverse NTT (vector path): no halving per level, one product by 2^(16-logn) at the end: verify -1.3 % |
 | #73 | keygen | inverse NTT: twiddles without the 1/2 and one division by 2^logn at the end instead of a halving per stage: keygen -0.8 % |

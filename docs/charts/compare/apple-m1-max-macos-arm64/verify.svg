@@ -39,9 +39,9 @@
 <line class="grid" x1="390.0" y1="84" x2="390.0" y2="344"/>
 <text class="tick" x="390.0" y="360" text-anchor="middle">50.0</text>
 <text class="tick" x="280.0" y="378" text-anchor="middle">µs per operation</text>
-<path class="bar reference" d="M170.0,89.0 h16.3 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-16.3 z"><title>This library: 4.61 µs per operation</title></path>
+<path class="bar reference" d="M170.0,89.0 h15.6 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-15.6 z"><title>This library: 4.44 µs per operation</title></path>
 <text class="name" x="162.0" y="101.0" text-anchor="end">This library</text>
-<text class="value" x="196.3" y="101.0">4.61</text>
+<text class="value" x="195.6" y="101.0">4.44</text>
 <path class="bar" d="M170.0,115.0 h71.1 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-71.1 z"><title>fn-dsa (Rust): 17.1 µs per operation</title></path>
 <text class="name" x="162.0" y="127.0" text-anchor="end">fn-dsa (Rust)</text>
 <text class="value" x="251.1" y="127.0">17.1</text>
@@ -83,9 +83,9 @@
 <line class="grid" x1="850.0" y1="84" x2="850.0" y2="344"/>
 <text class="tick" x="850.0" y="360" text-anchor="middle">50.0</text>
 <text class="tick" x="740.0" y="378" text-anchor="middle">µs per operation</text>
-<path class="bar reference" d="M630.0,89.0 h35.9 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-35.9 z"><title>This library: 9.07 µs per operation</title></path>
+<path class="bar reference" d="M630.0,89.0 h34.5 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-34.5 z"><title>This library: 8.76 µs per operation</title></path>
 <text class="name" x="622.0" y="101.0" text-anchor="end">This library</text>
-<text class="value" x="675.9" y="101.0">9.07</text>
+<text class="value" x="674.5" y="101.0">8.76</text>
 <path class="bar" d="M630.0,115.0 h143.5 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-143.5 z"><title>fn-dsa (Rust): 33.5 µs per operation</title></path>
 <text class="name" x="622.0" y="127.0" text-anchor="end">fn-dsa (Rust)</text>
 <text class="value" x="783.5" y="127.0">33.5</text>
