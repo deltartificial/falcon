@@ -55,7 +55,7 @@ each merged into main once its CI is green, with output always byte-identical to
 The README and docs/COMPARE.md were last updated in #58 (main at 6101e65); #59 to #62 came
 after.
 
-## What was merged (#42 to #63)
+## What was merged (#42 to #64)
 
 | PR | Op | Change |
 | --- | --- | --- |
@@ -81,6 +81,7 @@ after.
 | #61 | sign | integer parts in the FP domain (frintz/frintm) instead of a trip through GPRs |
 | #62 | all | Keccak-f[1600] as one asm loop on SHA3 (no spills, rho and pi in place along the pi cycle) |
 | #63 | keygen | NTT twiddles with -s * p0i precomputed: one product less per Montgomery multiplication |
+| #64 | sign | t0 += l10 * (t1 - z1), t1 = z1 in one pass instead of three passes and two copies |
 
 ## Tried and rejected (do not redo without a new idea)
 
@@ -93,6 +94,8 @@ after.
   (worse); gaussian0 fast path on the high limb alone (neutral); z computed as a double from
   z0 (neutral).
 - Sampling tree: FFT operations force-inlined at degrees up to 16 (neutral).
+- Keygen: -s * p0i precomputed in the Horner loops and root tables as in #63 (-0.1 %); the two
+  FFTs of the orthonormality check run side by side (-0.2 %: the FFT is throughput-bound).
 - Sampler: top byte decided by comparing the drawn byte with the estimate interval in f64,
   without the conversions to integers (branch-free: neutral; with two branches on the outcome:
   +24 %, the outcome is not predictable).
@@ -148,8 +151,11 @@ Sign (~216 µs after #62; sampler `next` ~41 %, Keccak ~20 %, FFT split/merge ~2
 2. Keccak: done in #62 (asm loop, all 25 lanes in registers). What is left: interleaving two
    rounds' instructions, or running two independent permutations side by side where two
    streams exist (none in one signature today).
-3. Split and merge of the sampling tree at small degrees: call and copy overheads (512 leaves).
-   Fusing the bottom levels (degree 4 and 8) into straight-line code is worth a try.
+3. The sampling tree outside the sampler (~20 % of sign with every FFT operation noinline:
+   split 3.7 %, merge 3.2 %, splitSelfAdjoint 2.7 %, memmove 4.4 %, ldl 1.2 %). The copies of
+   the Gram matrix in sampleSplit (splitSelfAdjointInPlace copies back, then f0 is duplicated)
+   could mostly go if the splits wrote straight to their destinations. The orthonormality
+   check is ~15 % of keygen, the sampling of f and g ~8 %.
 4. A precomputed LDL tree in SigningKey would remove the LDL work from every signature. It changes
    the API and memory footprint, so it needs the owner's decision first.
 
