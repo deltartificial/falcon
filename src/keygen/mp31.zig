@@ -87,6 +87,56 @@ pub inline fn subOf(comptime width: usize, a: @Vector(width, u32), b: @Vector(wi
 }
 
 pub inline fn mmulOf(comptime width: usize, a: @Vector(width, u32), b: @Vector(width, u32), p: @Vector(width, u32), p0i: @Vector(width, u32)) @Vector(width, u32) {
+    const below: @Vector(width, u32) = @splat(1 << 31);
+    std.debug.assert(@reduce(.And, a < below) and @reduce(.And, b < below) and @reduce(.And, p < below));
+    if (comptime use_doubled_high and width % quad == 0) {
+        var out: [width]u32 = undefined;
+        inline for (0..width / quad) |part| {
+            const mask = comptime quadMask(part);
+            const result = mmulQuad(@shuffle(u32, a, undefined, mask), @shuffle(u32, b, undefined, mask), @shuffle(u32, p, undefined, mask), @shuffle(u32, p0i, undefined, mask));
+            out[part * quad ..][0..quad].* = result;
+        }
+        return out;
+    }
+    return mmulWide(width, a, b, p, p0i);
+}
+
+const use_doubled_high = @import("builtin").cpu.arch == .aarch64;
+const quad = 4;
+const Quad = @Vector(quad, i32);
+
+fn quadMask(comptime part: usize) [quad]i32 {
+    var mask: [quad]i32 = undefined;
+    for (&mask, 0..) |*entry, lane| entry.* = @intCast(part * quad + lane);
+    return mask;
+}
+
+/// mmul on four lanes: with m = a*b/p mod 2^32, a*b - m*p is a multiple of 2^32 whose quotient
+/// is in (-p, p) for a, b, p below 2^31; it is half the difference of the doubled high halves
+/// (SQDMULH), taken without overflow (SHSUB), then lifted into [0, p): the same value as mmul.
+inline fn mmulQuad(a: @Vector(quad, u32), b: @Vector(quad, u32), p: @Vector(quad, u32), p0i: @Vector(quad, u32)) @Vector(quad, u32) {
+    const m: Quad = @bitCast(@as(@Vector(quad, u32), @splat(0)) -% (a *% b *% p0i));
+    const t = doubledHigh(@bitCast(a), @bitCast(b));
+    const u = doubledHigh(m, @bitCast(p));
+    const r: Quad = asm ("shsub %[r].4s, %[t].4s, %[u].4s"
+        : [r] "=w" (-> Quad),
+        : [t] "w" (t),
+          [u] "w" (u),
+    );
+    const lifted = r +% (@as(Quad, @bitCast(p)) & (r >> @splat(31)));
+    return @bitCast(lifted);
+}
+
+/// The high half of 2 * a * b, by lane: SQDMULH.
+inline fn doubledHigh(a: Quad, b: Quad) Quad {
+    return asm ("sqdmulh %[r].4s, %[a].4s, %[b].4s"
+        : [r] "=w" (-> Quad),
+        : [a] "w" (a),
+          [b] "w" (b),
+    );
+}
+
+inline fn mmulWide(comptime width: usize, a: @Vector(width, u32), b: @Vector(width, u32), p: @Vector(width, u32), p0i: @Vector(width, u32)) @Vector(width, u32) {
     const Words = @Vector(width, u32);
     const Doubles = @Vector(width, u64);
     const z = @as(Doubles, a) * @as(Doubles, b);
