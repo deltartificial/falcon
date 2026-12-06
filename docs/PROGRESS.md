@@ -47,15 +47,15 @@ each merged into main once its CI is green, with output always byte-identical to
 | µs, median | Keygen 512 | Sign 512 | Verify 512 | Keygen 1024 | Sign 1024 | Verify 1024 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Before #42 (README of #41) | 1,106 | 118 | 4.8 | 5,584 | 235 | 9.3 |
-| Main after #60 | ~660 | ~115 | ~4.6 | ~2,620 | ~231 | ~9.0 |
-| This PR | | ~112 | | | ~226 | |
+| Main after #61 | ~660 | ~112 | ~4.6 | ~2,610 | ~224 | ~9.1 |
+| Main after #62 | | ~107.5 | | ~2,590 | ~216 | ~8.7 |
 | Owner's M4 Pro figures | 1,600 | 102 | 6.2 | 8,100 | 203 | 12 |
 | fn-dsa 0.4.0 (reference) | 3,135 | 154 | 17.1 | 16,471 | 305 | 33.5 |
 
-The README and docs/COMPARE.md were last updated in #58 (main at 6101e65); #59, #60 and this
-PR came after.
+The README and docs/COMPARE.md were last updated in #58 (main at 6101e65); #59 to #62 came
+after.
 
-## What was merged (#42 to #60)
+## What was merged (#42 to #62)
 
 | PR | Op | Change |
 | --- | --- | --- |
@@ -78,7 +78,8 @@ PR came after.
 | #58 | docs | README and COMPARE re-measured |
 | #59 | keygen | Bezout: carry added after the sum of products (empty asm barrier) |
 | #60 | sign | threshold estimate: exp(-r) * (ccs * scale), one product off the chain |
-| this | sign | integer parts in the FP domain (frintz/frintm) instead of a trip through GPRs |
+| #61 | sign | integer parts in the FP domain (frintz/frintm) instead of a trip through GPRs |
+| #62 | all | Keccak-f[1600] as one asm loop on SHA3 (no spills, rho and pi in place along the pi cycle) |
 
 ## Tried and rejected (do not redo without a new idea)
 
@@ -88,7 +89,9 @@ PR came after.
 - hashToPoint residues and rejections on lanes: slower; the scalar loop already runs beside the
   next permutation.
 - Sampler: branch-free choice of the first accepted attempt (+4 %); 4 attempts per round
-  (worse); gaussian0 fast path on the high limb alone (neutral).
+  (worse); gaussian0 fast path on the high limb alone (neutral); z computed as a double from
+  z0 (neutral).
+- Sampling tree: FFT operations force-inlined at degrees up to 16 (neutral).
 - Mod-q Montgomery in plain Zig signed arithmetic (without SQDMULH): slower.
 - Integer dot products on 8 lanes: slower than 4.
 - Bezout: two-pass linearModular (products, then carries): slower than one pass; select-based
@@ -124,14 +127,14 @@ NTTs ~13 %, Keccak ~7 %, CRT ~4 %):
 4. NTT of the 31-bit primes: now SQDMULH; small stages and the twiddle loads remain.
 5. Keccak in keygen (sampleF): bound by the permutation (see sign).
 
-Sign (~226 µs with this PR; sampler `next` ~41 %, Keccak ~22 %, FFT split/merge ~25 %):
+Sign (~216 µs after #62; sampler `next` ~41 %, Keccak ~20 %, FFT split/merge ~25 %):
 
 1. The sampler is latency-bound on its floating-point chain (z -> d -> x -> reduce ->
    exp polynomial -> estimate -> compare). Look for more exact rewrites that shorten it, like
-   #60 and this PR: anything that keeps every double used by the exact path identical.
-2. Keccak: ~180 ns (about 24 cycles per round) per permutation with NEON SHA3, at ~75 SHA3
-   instructions per round on 4 pipes (bound ~17-19), with some spills of the 25 lanes.
-   A hand-scheduled asm permutation might gain 15-25 %. It helps sign, verify and keygen.
+   #60 and #61: anything that keeps every double used by the exact path identical.
+2. Keccak: done in #62 (asm loop, all 25 lanes in registers). What is left: interleaving two
+   rounds' instructions, or running two independent permutations side by side where two
+   streams exist (none in one signature today).
 3. Split and merge of the sampling tree at small degrees: call and copy overheads (512 leaves).
    Fusing the bottom levels (degree 4 and 8) into straight-line code is worth a try.
 4. A precomputed LDL tree in SigningKey would remove the LDL work from every signature. It changes

@@ -23,41 +23,123 @@ const round_constants = [rounds]u64{
 };
 
 /// Rotation offsets of rho, indexed by x + 5y.
-const rotations = [lanes]u6{ 0, 1, 62, 28, 27, 36, 44, 6, 55, 20, 3, 10, 43, 25, 39, 41, 45, 15, 21, 8, 18, 2, 61, 56, 14 };
-
-const Pair = @Vector(2, u64);
-
-inline fn rotatePair(x: Pair, comptime amount: u6) Pair {
-    if (amount == 0) return x;
-    const back: u6 = @intCast(64 - @as(u7, amount));
-    return (x << @splat(amount)) | (x >> @splat(back));
-}
-
-/// Keccak-f[1600] on one lane of 25 NEON registers: theta as EOR3 and RAX1, rho and pi as XAR,
-/// chi as BCAX.
+/// Keccak-f[1600] in one asm loop on the SHA3 extension, a lane per register (v0 to v24): theta as
+/// EOR3 and RAX1, rho and pi in place along the 24-cycle of pi as XAR, chi as BCAX by rows.
 fn permuteVector(state: *[lanes]u64) void {
-    @setEvalBranchQuota(20_000);
-    var a: [lanes]Pair = undefined;
-    inline for (0..lanes) |index| a[index] = .{ state[index], 0 };
-    inline for (round_constants) |constant| {
-        var c: [5]Pair = undefined;
-        inline for (0..5) |x| c[x] = a[x] ^ a[x + 5] ^ a[x + 10] ^ a[x + 15] ^ a[x + 20];
-        var d: [5]Pair = undefined;
-        inline for (0..5) |x| d[x] = c[(x + 4) % 5] ^ rotatePair(c[(x + 1) % 5], 1);
-        var b: [lanes]Pair = undefined;
-        inline for (0..5) |y| {
-            inline for (0..5) |x| {
-                b[y + 5 * ((2 * x + 3 * y) % 5)] = rotatePair(a[x + 5 * y] ^ d[x], rotations[x + 5 * y]);
-            }
-        }
-        inline for (0..5) |y| {
-            inline for (0..5) |x| {
-                a[x + 5 * y] = b[x + 5 * y] ^ (~b[(x + 1) % 5 + 5 * y] & b[(x + 2) % 5 + 5 * y]);
-            }
-        }
-        a[0] ^= Pair{ constant, 0 };
-    }
-    inline for (0..lanes) |index| state[index] = a[index][0];
+    asm volatile (
+        \\ldp d0, d1, [%[state], #0]
+        \\ldp d2, d3, [%[state], #16]
+        \\ldp d4, d5, [%[state], #32]
+        \\ldp d6, d7, [%[state], #48]
+        \\ldp d8, d9, [%[state], #64]
+        \\ldp d10, d11, [%[state], #80]
+        \\ldp d12, d13, [%[state], #96]
+        \\ldp d14, d15, [%[state], #112]
+        \\ldp d16, d17, [%[state], #128]
+        \\ldp d18, d19, [%[state], #144]
+        \\ldp d20, d21, [%[state], #160]
+        \\ldp d22, d23, [%[state], #176]
+        \\ldr d24, [%[state], #192]
+        \\mov x9, #24
+        \\mov x10, %[constants]
+        \\1:
+        \\eor3 v25.16b, v0.16b, v5.16b, v10.16b
+        \\eor3 v26.16b, v1.16b, v6.16b, v11.16b
+        \\eor3 v27.16b, v2.16b, v7.16b, v12.16b
+        \\eor3 v28.16b, v3.16b, v8.16b, v13.16b
+        \\eor3 v29.16b, v4.16b, v9.16b, v14.16b
+        \\eor3 v25.16b, v25.16b, v15.16b, v20.16b
+        \\eor3 v26.16b, v26.16b, v16.16b, v21.16b
+        \\eor3 v27.16b, v27.16b, v17.16b, v22.16b
+        \\eor3 v28.16b, v28.16b, v18.16b, v23.16b
+        \\eor3 v29.16b, v29.16b, v19.16b, v24.16b
+        \\rax1 v30.2d, v29.2d, v26.2d
+        \\rax1 v31.2d, v25.2d, v27.2d
+        \\rax1 v26.2d, v26.2d, v28.2d
+        \\rax1 v27.2d, v27.2d, v29.2d
+        \\rax1 v28.2d, v28.2d, v25.2d
+        \\mov v25.16b, v1.16b
+        \\xar v1.2d, v6.2d, v31.2d, #20
+        \\xar v6.2d, v9.2d, v28.2d, #44
+        \\xar v9.2d, v22.2d, v26.2d, #3
+        \\xar v22.2d, v14.2d, v28.2d, #25
+        \\xar v14.2d, v20.2d, v30.2d, #46
+        \\xar v20.2d, v2.2d, v26.2d, #2
+        \\xar v2.2d, v12.2d, v26.2d, #21
+        \\xar v12.2d, v13.2d, v27.2d, #39
+        \\xar v13.2d, v19.2d, v28.2d, #56
+        \\xar v19.2d, v23.2d, v27.2d, #8
+        \\xar v23.2d, v15.2d, v30.2d, #23
+        \\xar v15.2d, v4.2d, v28.2d, #37
+        \\xar v4.2d, v24.2d, v28.2d, #50
+        \\xar v24.2d, v21.2d, v31.2d, #62
+        \\xar v21.2d, v8.2d, v27.2d, #9
+        \\xar v8.2d, v16.2d, v31.2d, #19
+        \\xar v16.2d, v5.2d, v30.2d, #28
+        \\xar v5.2d, v3.2d, v27.2d, #36
+        \\xar v3.2d, v18.2d, v27.2d, #43
+        \\xar v18.2d, v17.2d, v26.2d, #49
+        \\xar v17.2d, v11.2d, v31.2d, #54
+        \\xar v11.2d, v7.2d, v26.2d, #58
+        \\xar v7.2d, v10.2d, v30.2d, #61
+        \\xar v10.2d, v25.2d, v31.2d, #63
+        \\eor v0.16b, v0.16b, v30.16b
+        \\bcax v25.16b, v0.16b, v2.16b, v1.16b
+        \\bcax v29.16b, v1.16b, v3.16b, v2.16b
+        \\bcax v2.16b, v2.16b, v4.16b, v3.16b
+        \\bcax v3.16b, v3.16b, v0.16b, v4.16b
+        \\bcax v4.16b, v4.16b, v1.16b, v0.16b
+        \\mov v0.16b, v25.16b
+        \\mov v1.16b, v29.16b
+        \\bcax v25.16b, v5.16b, v7.16b, v6.16b
+        \\bcax v29.16b, v6.16b, v8.16b, v7.16b
+        \\bcax v7.16b, v7.16b, v9.16b, v8.16b
+        \\bcax v8.16b, v8.16b, v5.16b, v9.16b
+        \\bcax v9.16b, v9.16b, v6.16b, v5.16b
+        \\mov v5.16b, v25.16b
+        \\mov v6.16b, v29.16b
+        \\bcax v25.16b, v10.16b, v12.16b, v11.16b
+        \\bcax v29.16b, v11.16b, v13.16b, v12.16b
+        \\bcax v12.16b, v12.16b, v14.16b, v13.16b
+        \\bcax v13.16b, v13.16b, v10.16b, v14.16b
+        \\bcax v14.16b, v14.16b, v11.16b, v10.16b
+        \\mov v10.16b, v25.16b
+        \\mov v11.16b, v29.16b
+        \\bcax v25.16b, v15.16b, v17.16b, v16.16b
+        \\bcax v29.16b, v16.16b, v18.16b, v17.16b
+        \\bcax v17.16b, v17.16b, v19.16b, v18.16b
+        \\bcax v18.16b, v18.16b, v15.16b, v19.16b
+        \\bcax v19.16b, v19.16b, v16.16b, v15.16b
+        \\mov v15.16b, v25.16b
+        \\mov v16.16b, v29.16b
+        \\bcax v25.16b, v20.16b, v22.16b, v21.16b
+        \\bcax v29.16b, v21.16b, v23.16b, v22.16b
+        \\bcax v22.16b, v22.16b, v24.16b, v23.16b
+        \\bcax v23.16b, v23.16b, v20.16b, v24.16b
+        \\bcax v24.16b, v24.16b, v21.16b, v20.16b
+        \\mov v20.16b, v25.16b
+        \\mov v21.16b, v29.16b
+        \\ld1r {v30.2d}, [x10], #8
+        \\eor v0.16b, v0.16b, v30.16b
+        \\subs x9, x9, #1
+        \\b.ne 1b
+        \\stp d0, d1, [%[state], #0]
+        \\stp d2, d3, [%[state], #16]
+        \\stp d4, d5, [%[state], #32]
+        \\stp d6, d7, [%[state], #48]
+        \\stp d8, d9, [%[state], #64]
+        \\stp d10, d11, [%[state], #80]
+        \\stp d12, d13, [%[state], #96]
+        \\stp d14, d15, [%[state], #112]
+        \\stp d16, d17, [%[state], #128]
+        \\stp d18, d19, [%[state], #144]
+        \\stp d20, d21, [%[state], #160]
+        \\stp d22, d23, [%[state], #176]
+        \\str d24, [%[state], #192]
+        :
+        : [state] "r" (state),
+          [constants] "r" (&round_constants),
+        : .{ .v0 = true, .v1 = true, .v2 = true, .v3 = true, .v4 = true, .v5 = true, .v6 = true, .v7 = true, .v8 = true, .v9 = true, .v10 = true, .v11 = true, .v12 = true, .v13 = true, .v14 = true, .v15 = true, .v16 = true, .v17 = true, .v18 = true, .v19 = true, .v20 = true, .v21 = true, .v22 = true, .v23 = true, .v24 = true, .v25 = true, .v26 = true, .v27 = true, .v28 = true, .v29 = true, .v30 = true, .v31 = true, .x9 = true, .x10 = true, .memory = true });
 }
 
 fn permute(state: *[lanes]u64) void {
@@ -182,6 +264,7 @@ test "SHAKE256 matches std for every split of input and output" {
 }
 
 test "the vector permutation matches std" {
+    if (!use_sha3_extension) return error.SkipZigTest;
     var state: [lanes]u64 = undefined;
     for (&state, 0..) |*lane, index| lane.* = 0x0123456789ABCDEF *% (index + 1);
     var reference: std.crypto.core.keccak.KeccakF(1600) = .{ .st = state };
