@@ -13,6 +13,11 @@ const distribution_1024 = [_]u16{
 
 const coefficient_limit = 127;
 
+comptime {
+    // A sample is at most the table length in absolute value.
+    std.debug.assert(distribution_512.len <= coefficient_limit and distribution_1024.len <= coefficient_limit);
+}
+
 fn sampleOne(rng: *Prng, table: []const u16) u32 {
     const u: u32 = rng.nextU16();
     const v = u >> 1;
@@ -46,6 +51,16 @@ pub fn sampleF(logn: u32, rng: *Prng, f: []i8) void {
     const repeat: usize = if (logn == 10) 1 else @as(usize, 1) << @intCast(9 - logn);
     var parity: u32 = 0;
     var i: usize = 0;
+    // Every sample is within the limit, so only the last coefficient can be rejected: whole
+    // blocks before it are kept as drawn.
+    while (repeat == 1 and i + sample_lanes < n) {
+        const samples = peekSamples(rng, table);
+        const values: @Vector(sample_lanes, i32) = @as(@Vector(sample_lanes, i32), @bitCast(samples)) >> @splat(16);
+        f[i..][0..sample_lanes].* = @as(@Vector(sample_lanes, i8), @intCast(values));
+        parity ^= @reduce(.Xor, @as(SampleLanes, @bitCast(values)));
+        rng.skip(2 * sample_lanes);
+        i += sample_lanes;
+    }
     // One word per attempt: samples drawn in lanes, then accepted in stream order.
     while (repeat == 1 and i < n) {
         const samples = peekSamples(rng, table);
