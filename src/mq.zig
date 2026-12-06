@@ -241,16 +241,20 @@ fn doubled(comptime source: [1024]u16) [1024]u16 {
 }
 
 /// 2^16 / 2^logn modulo q, as multiplyLanes takes it: its product by x is x / 2^logn.
-const inverse_degree_16 = blk: {
+const inverse_degree_16 = inverseDegreeScales(16);
+/// 2^32 / 2^logn modulo q: x / 2^logn from the Montgomery product x 2^-16 of multiplyLanes.
+const inverse_degree_32 = inverseDegreeScales(32);
+
+fn inverseDegreeScales(comptime shift: u6) [params.logn_max + 1]Twiddles16Entry {
     @setEvalBranchQuota(100_000);
     var scales: [params.logn_max + 1]Twiddles16Entry = undefined;
     for (&scales, 0..) |*scale, logn| {
-        const value: u32 = ((@as(u32, 1) << 16) % q * inverseModQ(@as(u32, 1) << logn)) % q;
+        const value: u32 = @intCast(((@as(u64, 1) << shift) % q * inverseModQ(@as(u32, 1) << logn)) % q);
         const canonical: u16 = @intCast(if (value == 0) q else value);
         scale.* = .{ .value = canonical, .prime = canonical *% q_inverse_negated_16 };
     }
-    break :blk scales;
-};
+    return scales;
+}
 const Twiddles16Entry = struct { value: u16, prime: u16 };
 
 inline fn addLanes(x: Lanes, y: Lanes) Lanes {
@@ -449,13 +453,36 @@ pub fn fromNtt(logn: u32, a: []u16) void {
     const n = params.degree(logn);
     std.debug.assert(a.len >= n);
     if (n < vector_degree_min) return fromNttScalar(logn, a);
+    fromNttScaled(logn, a, inverse_degree_16[logn]);
+}
+
+/// multiplyNtt then fromNtt: the product's correction by 2^16 joins the division by 2^logn,
+/// one Montgomery product less per coefficient, the same residues.
+pub fn multiplyFromNtt(logn: u32, a: []u16, b: []const u16) void {
+    const n = params.degree(logn);
+    std.debug.assert(a.len >= n);
+    std.debug.assert(b.len >= n);
+    if (n < vector_degree_min) {
+        multiplyNtt(logn, a, b);
+        return fromNttScalar(logn, a);
+    }
+    var start: usize = 0;
+    while (start < n) : (start += lanes) {
+        const y = loadLanes(b, start);
+        storeLanes(a, start, multiplyLanes(loadLanes(a, start), y, y *% @as(Lanes, @splat(q_inverse_negated_16))));
+    }
+    fromNttScaled(logn, a, inverse_degree_32[logn]);
+}
+
+fn fromNttScaled(logn: u32, a: []u16, scale: Twiddles16Entry) void {
+    const n = params.degree(logn);
+    std.debug.assert(n >= vector_degree_min);
     inverseLevelSmall(1, a, n);
     inverseLevelSmall(2, a, n);
     inverseLevelSmall(4, a, n);
     inverseLevelSmall(8, a, n);
     var t: usize = lanes;
     while (t < n) : (t <<= 1) inverseLevelWide(a, n, t);
-    const scale = inverse_degree_16[logn];
     const s: Lanes = @splat(scale.value);
     const s_prime: Lanes = @splat(scale.prime);
     var j: usize = 0;
@@ -769,6 +796,28 @@ test "the vector passes of verification match their scalar forms" {
             for (a[0..n], external[0..n]) |x, got| try std.testing.expectEqual(if (x == q) 0 else x, got);
             externalToInternal(logn, &external);
             try std.testing.expectEqualSlices(u16, a[0..n], external[0..n]);
+        }
+    }
+}
+
+test "multiplyFromNtt matches multiplyNtt then fromNtt at every degree" {
+    var prng = std.Random.DefaultPrng.init(17);
+    const random = prng.random();
+    for (params.logn_min..params.logn_max + 1) |level| {
+        const logn: u32 = @intCast(level);
+        const n = params.degree(logn);
+        for (0..20) |_| {
+            var a: [params.n_max]u16 = undefined;
+            var b: [params.n_max]u16 = undefined;
+            for (a[0..n], b[0..n]) |*x, *y| {
+                x.* = random.intRangeAtMost(u16, 1, q);
+                y.* = random.intRangeAtMost(u16, 1, q);
+            }
+            var expected = a;
+            multiplyNtt(logn, expected[0..n], b[0..n]);
+            fromNtt(logn, expected[0..n]);
+            multiplyFromNtt(logn, a[0..n], b[0..n]);
+            try std.testing.expectEqualSlices(u16, expected[0..n], a[0..n]);
         }
     }
 }

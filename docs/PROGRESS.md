@@ -59,7 +59,7 @@ each merged into main once its CI is green, with output always byte-identical to
 The README table is updated in every performance PR (last: #72); it was updated after #66 (machine under load from other apps, so keygen is a
 little high); docs/COMPARE.md was last updated in #58 (main at 6101e65).
 
-## What was merged (#42 to #74)
+## What was merged (#42 to #75)
 
 | PR | Op | Change |
 | --- | --- | --- |
@@ -91,6 +91,7 @@ little high); docs/COMPARE.md was last updated in #58 (main at 6101e65).
 | #67 | docs | README table after #66; Bezout pass measurements |
 | #68 | sign | `ExpandedSigningKey`: the LDL tree built once at init (new type; SigningKey and the C ABI unchanged), sign -7 % |
 | #69 | sign | gaussian0 on the top limb only (12 lanes, 3-limb compare on a tie), two attempts per round: sign -7 % |
+| #75 | verify | the product by h and the inverse NTT share one scaling: 2^32 / 2^logn at the end instead of a product by 2^32 mod q per coefficient: verify -1 % |
 | #74 | verify | mq inverse NTT (vector path): no halving per level, one product by 2^(16-logn) at the end: verify -1.3 % |
 | #73 | keygen | inverse NTT: twiddles without the 1/2 and one division by 2^logn at the end instead of a halving per stage: keygen -0.8 % |
 | #72 | keygen | degree-2 convolution, pass 1: two words per 4-lane vector, the previous word loaded instead of carried; no per-word branch on the length of f: keygen -2.3 % (Falcon-1024) |
