@@ -208,9 +208,18 @@ pub fn compressedDecode(in: []const u8, v: []i16) bool {
         position += group.used();
         if (position > bits_total) return false;
     }
-    if (start < v.len) {
+    return decodeTail(in, v[start..], position, invalid);
+}
+
+/// The last coefficients, fewer than a group, then the checks of the whole encoding.
+fn decodeTail(in: []const u8, rest: []i16, decoded_bits: usize, decoded_invalid: u32) bool {
+    std.debug.assert(rest.len < group_size);
+    const bits_total = 8 * in.len;
+    var position = decoded_bits;
+    var invalid = decoded_invalid;
+    if (rest.len > 0) {
         var group = Group.init(in, position);
-        for (v[start..]) |*coefficient| invalid |= group.decode(coefficient);
+        for (rest) |*coefficient| invalid |= group.decode(coefficient);
         position += group.used();
         if (position > bits_total) return false;
     }
@@ -225,6 +234,38 @@ pub fn compressedDecode(in: []const u8, v: []i16) bool {
     }
     return true;
 }
+
+/// compressedDecode one group of coefficients at a time, so that its steps can be spread among
+/// other work.
+pub const CompressedDecoder = struct {
+    in: []const u8,
+    v: []i16,
+    position: usize,
+    start: usize,
+    invalid: u32,
+    failed: bool,
+
+    pub fn init(in: []const u8, v: []i16) CompressedDecoder {
+        return .{ .in = in, .v = v, .position = 0, .start = 0, .invalid = 0, .failed = false };
+    }
+
+    /// Decode the next whole group, if any is left and the stream has not run out.
+    pub inline fn step(self: *CompressedDecoder) void {
+        if (self.failed or self.start + group_size > self.v.len) return;
+        var group = Group.init(self.in, self.position);
+        inline for (self.v[self.start..][0..group_size]) |*coefficient| self.invalid |= group.decode(coefficient);
+        self.position += group.used();
+        self.failed = self.position > 8 * self.in.len;
+        self.start += group_size;
+    }
+
+    /// Decode what is left and check the whole encoding, as compressedDecode.
+    pub fn finish(self: *CompressedDecoder) bool {
+        while (!self.failed and self.start + group_size <= self.v.len) self.step();
+        if (self.failed) return false;
+        return decodeTail(self.in, self.v[self.start..], self.position, self.invalid);
+    }
+};
 
 /// The byte-at-a-time decoder the fast one is tested against.
 fn compressedDecodeReference(in: []const u8, v: []i16) bool {
@@ -294,6 +335,7 @@ test "the compressed decoder agrees with the byte-at-a-time one" {
     var bytes: [1500]u8 = undefined;
     var fast: [1024]i16 = undefined;
     var reference: [1024]i16 = undefined;
+    var stepped: [1024]i16 = undefined;
     var prng = std.Random.DefaultPrng.init(206);
     const random = prng.random();
     var accepted: usize = 0;
@@ -318,6 +360,10 @@ test "the compressed decoder agrees with the byte-at-a-time one" {
             try std.testing.expectEqualSlices(i16, reference[0..n], fast[0..n]);
             accepted += 1;
         }
+        var decoder = CompressedDecoder.init(bytes[0..length], stepped[0..n]);
+        for (0..random.uintAtMost(usize, n)) |_| decoder.step();
+        try std.testing.expectEqual(expected, decoder.finish());
+        if (expected) try std.testing.expectEqualSlices(i16, reference[0..n], stepped[0..n]);
     }
     try std.testing.expect(accepted > 1000);
 }
