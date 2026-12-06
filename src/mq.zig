@@ -620,6 +620,38 @@ fn squaredNormBoundedLanes(n: usize, a: []const u16) u32 {
     return @intCast(total);
 }
 
+/// squaredNormBounded of target - product mod q, target in [0, q) and product in [1, q]: q is
+/// odd, so the centred representative is unique and one pass gives what the conversions,
+/// the subtraction and the norm give in four.
+pub fn differenceSquaredNorm(logn: u32, target: []u16, product: []const u16) u32 {
+    const n = params.degree(logn);
+    std.debug.assert(target.len >= n);
+    std.debug.assert(product.len >= n);
+    if (n < lanes) {
+        externalToInternal(logn, target);
+        subtractInternal(logn, target, product);
+        internalToExternal(logn, target);
+        return squaredNormBounded(logn, target);
+    }
+    const Signed = @Vector(lanes, i32);
+    const half_q: Signed = @splat((q - 1) >> 1);
+    const modulus: Signed = @splat(q);
+    const bound: Signed = @splat(codec.coefficient_bound);
+    var sums: @Vector(lanes, u32) = @splat(0);
+    var out_of_bound: @Vector(lanes, bool) = @splat(false);
+    var start: usize = 0;
+    while (start < n) : (start += lanes) {
+        const difference = @as(Signed, loadLanes(target, start)) - @as(Signed, loadLanes(product, start));
+        const raised = @select(i32, difference < -half_q, difference + modulus, difference);
+        const centred = @select(i32, raised > half_q, raised - modulus, raised);
+        sums += @bitCast(centred * centred);
+        out_of_bound = out_of_bound | (centred > bound) | (centred < -bound);
+    }
+    const total = @reduce(.Add, @as(@Vector(lanes, u64), sums));
+    if (total >= (1 << 31) or @reduce(.Or, out_of_bound)) return std.math.maxInt(u32);
+    return @intCast(total);
+}
+
 pub fn signedSquaredNorm(logn: u32, a: []const i16) u32 {
     const n = params.degree(logn);
     std.debug.assert(a.len >= n);
@@ -818,6 +850,32 @@ test "multiplyFromNtt matches multiplyNtt then fromNtt at every degree" {
             fromNtt(logn, expected[0..n]);
             multiplyFromNtt(logn, a[0..n], b[0..n]);
             try std.testing.expectEqualSlices(u16, expected[0..n], a[0..n]);
+        }
+    }
+}
+
+test "differenceSquaredNorm matches the conversions, subtraction and norm at every degree" {
+    var prng = std.Random.DefaultPrng.init(23);
+    const random = prng.random();
+    for (params.logn_min..params.logn_max + 1) |level| {
+        const logn: u32 = @intCast(level);
+        const n = params.degree(logn);
+        for (0..200) |round| {
+            var target: [params.n_max]u16 = undefined;
+            var product: [params.n_max]u16 = undefined;
+            // Half the rounds near the product, so that the norm stays under its bound.
+            for (target[0..n], product[0..n]) |*t, *p| {
+                p.* = random.intRangeAtMost(u16, 1, q);
+                const spread: u32 = if (round % 2 == 0) 300 else q - 1;
+                const offset = random.uintAtMost(u32, spread);
+                t.* = @intCast((@as(u32, p.*) + offset + q - spread / 2) % q);
+            }
+            var expected = target;
+            externalToInternal(logn, expected[0..n]);
+            subtractInternal(logn, expected[0..n], product[0..n]);
+            internalToExternal(logn, expected[0..n]);
+            const norm = squaredNormBounded(logn, expected[0..n]);
+            try std.testing.expectEqual(norm, differenceSquaredNorm(logn, target[0..n], product[0..n]));
         }
     }
 }

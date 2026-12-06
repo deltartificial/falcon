@@ -66,13 +66,10 @@ pub const VerifyingKey = struct {
         hash.hashToPointWith(signature[nonce_offset..body_offset], mu, target[0..n], &decoder);
         if (!decoder.finish()) return false;
         const norm_s2 = mq.signedSquaredNorm(logn, s2[0..n]);
-        mq.externalToInternal(logn, target[0..n]);
         mq.signedToInternal(logn, s2[0..n], product[0..n]);
         mq.toNtt(logn, product[0..n]);
         mq.multiplyFromNtt(logn, product[0..n], self.h[0..n]);
-        mq.subtractInternal(logn, target[0..n], product[0..n]);
-        mq.internalToExternal(logn, target[0..n]);
-        const norm_s1 = mq.squaredNormBounded(logn, target[0..n]);
+        const norm_s1 = mq.differenceSquaredNorm(logn, target[0..n], product[0..n]);
         if (norm_s1 >= 0 -% norm_s2) return false;
         return norm_s1 + norm_s2 <= mq.squared_norm_bound[logn];
     }
