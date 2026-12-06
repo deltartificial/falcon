@@ -56,7 +56,7 @@ each merged into main once its CI is green, with output always byte-identical to
 The README table was updated after #66 (machine under load from other apps, so keygen is a
 little high); docs/COMPARE.md was last updated in #58 (main at 6101e65).
 
-## What was merged (#42 to #69)
+## What was merged (#42 to #70)
 
 | PR | Op | Change |
 | --- | --- | --- |
@@ -88,6 +88,7 @@ little high); docs/COMPARE.md was last updated in #58 (main at 6101e65).
 | #67 | docs | README table after #66; Bezout pass measurements |
 | #68 | sign | `ExpandedSigningKey`: the LDL tree built once at init (new type; SigningKey and the C ABI unchanged), sign -7 % |
 | #69 | sign | gaussian0 on the top limb only (12 lanes, 3-limb compare on a tie), two attempts per round: sign -7 % |
+| #70 | sign | degree-5 Remez polynomial for exp in the threshold's top byte (bound proven by tools/exp_fit.py), margin 2^-14: sign -2 % |
 
 ## Tried and rejected (do not redo without a new idea)
 
@@ -127,7 +128,14 @@ little high); docs/COMPARE.md was last updated in #58 (main at 6101e65).
   Pairing the two `next` calls of a leaf (8 attempts at once, the second's at every offset the
   first can leave it; exact) +9 %; one attempt per round +5.7 %, three a tie with two;
   branch-free `reduce` (fcsel on the saturated conversion) +4 %; constants loaded from memory
-  instead of mov/movk, and `exactAttempt` taking scalars: neutral.
+  instead of mov/movk, and `exactAttempt` taking scalars: neutral. The two attempts of a round
+  in 2-lane vectors for the whole floating-point chain +6 % (lane inserts and extracts, vector
+  constants rebuilt with dup, results through memory). A degree-4 polynomial (margin 2^-10,
+  slack only 2x over its bound) measured like degree 5 within noise.
+- Keccak: SHA3 instructions issue 4 per cycle on M1 Max (all four SIMD pipes), so a round's
+  ~66 operations bound it at ~16.5 cycles against ~20 measured; little left.
+- Keygen convolution at depth 9 (Falcon-1024): pass 1 ~4.7 % of keygen, the serial carry pass
+  ~4 %. A two-halves carry lookahead would be exact but needs a data-dependent fix-up loop.
 - Bezout linear passes: factors hoisted out of the loop and the previous m limb kept in a
   register (neutral); products split at bit 62 with `extr` so that carries are i64 sums with
   no flags (exact, but +2.9 % keygen: 61 instructions per limb instead of 51).

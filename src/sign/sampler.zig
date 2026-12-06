@@ -177,34 +177,28 @@ inline fn bernoulliThreshold(reduced: Reduced, ccs: f64) u64 {
     return ((flr.expmP63(reduced.r, ccs) << 1) -% 1) >> reduced.shift;
 }
 
-/// Taylor coefficients 1/k! of exp, k = 0 to `exp_degree`.
-const exp_degree = 11;
-const exp_coefficients = blk: {
-    var coefficients: [exp_degree + 1]f64 = undefined;
-    var factorial: f64 = 1;
-    for (&coefficients, 0..) |*coefficient, k| {
-        if (k > 0) factorial *= k;
-        coefficient.* = 1.0 / factorial;
-    }
-    break :blk coefficients;
+/// A degree-5 polynomial in r within 5.36e-8 (2^-24.1) of exp(-r) on [0, log(2)): Remez, with the
+/// bound taken on these rounded coefficients (tools/exp_fit.py).
+const exp_coefficients = [_]f64{
+    scaled(9007198773355236, -53),
+    scaled(-9007148407453531, -53),
+    scaled(9005456157384259, -54),
+    scaled(-5982835266992542, -55),
+    scaled(5751598796555994, -57),
+    scaled(-6832606113421187, -60),
 };
 /// Half-width, in units of the threshold's top byte, of the interval known to hold the exact
-/// threshold over 2^56. The estimate is within 2^-31 of the threshold's top-byte value: Taylor to
-/// degree 11 on [0, log(2)) (2^-31 relative, below 256), the reference's own polynomial within
-/// 2^-50 of exp, and f64 rounding.
-const top_byte_margin: f64 = 1.0 / 1048576.0;
+/// threshold over 2^56. The estimate is within 2^-16 of the threshold's top-byte value: the
+/// polynomial within 2^-24.1 of exp, scaled by at most 256, the reference's own polynomial
+/// within 2^-50 of exp, and f64 rounding.
+const top_byte_margin: f64 = 1.0 / 16384.0;
 
-/// exp(-r) for 0 <= r < log(2), by Estrin's scheme, within 2^-31 relative.
+/// exp(-r) for 0 <= r < log(2), by Estrin's scheme, within 2^-24.1.
 inline fn expNegative(r: f64) f64 {
-    const a = -r;
     const c = exp_coefficients;
-    const a2 = a * a;
-    const a4 = a2 * a2;
-    const a8 = a4 * a4;
-    const low = (c[0] + c[1] * a) + a2 * (c[2] + c[3] * a);
-    const middle = (c[4] + c[5] * a) + a2 * (c[6] + c[7] * a);
-    const high = (c[8] + c[9] * a) + a2 * (c[10] + c[11] * a);
-    return low + a4 * middle + a8 * high;
+    const r2 = r * r;
+    const r4 = r2 * r2;
+    return (c[0] + c[1] * r) + r2 * (c[2] + c[3] * r) + r4 * (c[4] + c[5] * r);
 }
 
 /// The top byte of `bernoulliThreshold`, when an f64 estimate decides it: null when r is out
@@ -599,5 +593,13 @@ test "gaussian0 on the top limb matches all three limbs, at every row boundary" 
             try std.testing.expectEqual(exact.z0, fast.z0);
             try std.testing.expectEqual(exact.bit, fast.bit);
         }
+    }
+}
+
+test "the exp polynomial is within its bound on [0, log(2))" {
+    const steps = 100_000;
+    for (0..steps) |index| {
+        const r = log2 * @as(f64, @floatFromInt(index)) / steps;
+        try std.testing.expect(@abs(expNegative(r) - @exp(-r)) < 5.4e-8);
     }
 }
