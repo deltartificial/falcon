@@ -1,12 +1,12 @@
-// Package falcon provides FN-DSA (Falcon, FIPS 206 draft) signatures over the C ABI of the Zig
+// Package fndsa provides FN-DSA (Falcon, FIPS 206 draft) signatures over the C ABI of the Zig
 // library.
 //
 // Keys and signatures are byte-identical to the fn-dsa reference given the same seed and
 // randomness. The library holds no randomness source: GenerateKey takes a 32-byte seed and
 // SigningKey.Sign 40 bytes of fresh randomness; Signer draws them from crypto/rand.
-package falcon
+package fndsa
 
-// #include <falcon.h>
+// #include <fn_dsa.h>
 import "C"
 
 import (

@@ -2,7 +2,7 @@
 //! its input or accepts a canonical encoding, one that re-encodes to the same bytes, of values in
 //! range.
 const std = @import("std");
-const falcon = @import("falcon");
+const falcon = @import("fn_dsa");
 const report = @import("report.zig");
 
 const params = falcon.params;

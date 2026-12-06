@@ -1,5 +1,5 @@
 __pycache__/
 build/
 *.egg-info/
-fndsa/libfalcon.*
-fndsa/falcon.dll
+fndsa/libfn_dsa.*
+fndsa/fn_dsa.dll

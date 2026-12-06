@@ -3,7 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "falcon.h"
+#include "fn_dsa.h"
 
 #define SIGNING_KEY_MAX FALCON1024_SIGNING_KEY_SIZE
 #define VERIFYING_KEY_MAX FALCON1024_VERIFYING_KEY_SIZE

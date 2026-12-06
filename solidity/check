@@ -18,8 +18,8 @@ diff "$generated/NTTTables.sol" src/NTTTables.sol
 diff -r "$generated/fixtures" test/fixtures
 mkdir -p test/oracle/zig-out
 "$ZIG" build-exe -O ReleaseFast \
-    --dep falcon -Mroot=test/oracle/oracle.zig \
-    --dep fault_options -Mfalcon=../src/root.zig \
+    --dep fn_dsa -Mroot=test/oracle/oracle.zig \
+    --dep fault_options -Mfn_dsa=../src/root.zig \
     -Mfault_options=test/oracle/fault_options.zig \
     --name oracle -femit-bin=test/oracle/zig-out/oracle
 "$ZIG" fmt --check test/oracle

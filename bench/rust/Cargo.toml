@@ -9,7 +9,7 @@ name = "bench-rust"
 path = "src/main.rs"
 
 [dependencies]
-falcon = { path = "../../bindings/rust/falcon" }
+zig-fn-dsa = { path = "../../bindings/rust/zig-fn-dsa" }
 
 [profile.release]
 codegen-units = 1

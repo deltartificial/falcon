@@ -2,7 +2,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "falcon.h"
+#include "fn_dsa.h"
 
 #define KEYS_PER_DEGREE 2
 #define SIGNATURES_PER_KEY 3

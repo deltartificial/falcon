@@ -2,7 +2,7 @@
 
 `build.zig.zon` holds the one version. `scripts/version` prints it, `scripts/version check` (run
 by `scripts/check`) checks that the Rust workspace (`bindings/rust/Cargo.toml`, with its
-`falcon-sys` dependency, and its `Cargo.lock`), `bindings/python/pyproject.toml`,
+`zig-fn-dsa-sys` dependency, and its `Cargo.lock`), `bindings/python/pyproject.toml`,
 `bindings/node/package.json`, `bindings/java/gradle.properties`,
 `bindings/ruby/lib/fndsa/version.rb` and `bindings/dotnet/Falcon/Falcon.csproj` carry the same, and
 `scripts/version set X.Y.Z` writes it everywhere. Go and Swift take their versions from tags.
@@ -65,14 +65,14 @@ Archives written by `scripts/package` are reproducible (sorted, owner 0, the las
 
 | File | Contents |
 | --- | --- |
-| `falcon-<v>-<target>.tar.gz`, `.zip` for Windows | `include/falcon.h`, `docs/ABI.md` and the libraries: `lib/libfalcon.a` and `lib/libfalcon.so` or `lib/libfalcon.dylib`; on Windows `lib/falcon_static.lib`, `bin/falcon.dll`, its import library `lib/falcon.lib` and `bin/falcon.pdb` |
-| `falcon-wasm-<v>.tgz` | npm package `falcon-wasm`: `falcon.js`, `falcon.d.ts`, `wasm/falcon.wasm` |
+| `falcon-<v>-<target>.tar.gz`, `.zip` for Windows | `include/fn_dsa.h`, `docs/ABI.md` and the libraries: `lib/libfn_dsa.a` and `lib/libfn_dsa.so` or `lib/libfn_dsa.dylib`; on Windows `lib/fn_dsa_static.lib`, `bin/fn_dsa.dll`, its import library `lib/fn_dsa.lib` and `bin/falcon.pdb` |
+| `fn-dsa-wasm-<v>.tgz` | npm package `fn-dsa-wasm`: `falcon.js`, `falcon.d.ts`, `wasm/fn_dsa.wasm` |
 | `fndsa-<v>-py3-none-<platform>.whl` | Python wheels with the shared library: `manylinux_2_17_{x86_64,aarch64}`, `macosx_11_0_{x86_64,arm64}`, `win_amd64` |
-| `falcon-java-<v>.jar`, `falcon-kotlin-<v>.jar` | `falcon_jni` for linux-x86_64, linux-aarch64, macos-x86_64, macos-aarch64, windows-x86_64; the Kotlin extensions |
+| `fn-dsa-java-<v>.jar`, `falcon-kotlin-<v>.jar` | `falcon_jni` for linux-x86_64, linux-aarch64, macos-x86_64, macos-aarch64, windows-x86_64; the Kotlin extensions |
 | `FnDsa.<v>.nupkg` | `runtimes/{linux-x64,linux-arm64,osx-x64,osx-arm64,win-x64}/native/` |
 | `fndsa-<v>-<platform>.gem` | platform gems with the shared library: `x86_64-linux-gnu`, `aarch64-linux-gnu`, `x86_64-darwin`, `arm64-darwin`, `x64-mingw-ucrt` |
-| `falcon-sys-<v>.crate`, `falcon-<v>.crate` | `cargo package`; `falcon-sys` carries the Zig sources in `zig/` and builds them with Zig |
-| `falcon-swift-<v>.xcframework.zip` | `CFalcon.xcframework`: `libfalcon.a`, `falcon.h` and a module map in `macos-arm64_x86_64` (macOS 11.0), `ios-arm64` and `ios-arm64_x86_64-simulator` (iOS 14.0) |
+| `zig-fn-dsa-sys-<v>.crate`, `falcon-<v>.crate` | `cargo package`; `zig-fn-dsa-sys` carries the Zig sources in `zig/` and builds them with Zig |
+| `falcon-swift-<v>.xcframework.zip` | `CFalcon.xcframework`: `libfn_dsa.a`, `fn_dsa.h` and a module map in `macos-arm64_x86_64` (macOS 11.0), `ios-arm64` and `ios-arm64_x86_64-simulator` (iOS 14.0) |
 | `falcon-solidity-<v>.tar.gz` | `src/` of `solidity/` and its README |
 | `SHA256SUMS` | the SHA-256 of every file above |
 
@@ -105,9 +105,9 @@ exists yet; until a variable is set, its job is skipped.
 
 | Job | Variable | Secrets | Publishes |
 | --- | --- | --- | --- |
-| `publish-npm` | `PUBLISH_NPM` | `NPM_TOKEN` (automation token) | `falcon-wasm` (dist-tag `next` for a prerelease) |
+| `publish-npm` | `PUBLISH_NPM` | `NPM_TOKEN` (automation token) | `fn-dsa-wasm` (dist-tag `next` for a prerelease) |
 | `publish-pypi` | `PUBLISH_PYPI` | `PYPI_API_TOKEN` | the `fndsa` wheels, with twine |
-| `publish-crates` | `PUBLISH_CRATES` | `CARGO_REGISTRY_TOKEN` | `falcon-sys`, then `falcon` (`cargo publish --workspace`, Zig sources staged) |
+| `publish-crates` | `PUBLISH_CRATES` | `CARGO_REGISTRY_TOKEN` | `zig-fn-dsa-sys`, then `falcon` (`cargo publish --workspace`, Zig sources staged) |
 | `publish-rubygems` | `PUBLISH_RUBYGEMS` | `RUBYGEMS_API_KEY` | the `fndsa` platform gems |
 | `publish-nuget` | `PUBLISH_NUGET` | `NUGET_API_KEY` | `FnDsa` |
 | `publish-maven` | `PUBLISH_MAVEN` | `MAVEN_CENTRAL_USERNAME`, `MAVEN_CENTRAL_PASSWORD` (Central Portal user token), `MAVEN_SIGNING_KEY` (ASCII-armored secret key), `MAVEN_SIGNING_PASSWORD` | `io.github.deltartificial.falcon:falcon` and `:falcon-kotlin`, signed, as a bundle to the Central Publisher Portal, released from the portal by hand |
@@ -117,8 +117,8 @@ Before turning one on:
 - Every manifest declares `MIT OR Apache-2.0` (LICENSE-MIT, LICENSE-APACHE at the root); a new
   binding needs the same field.
 - crates.io: the name `falcon` is taken. Rename the safe crate's package (its library can stay
-  `falcon` with `[lib] name = "falcon"`); `falcon-sys` is free.
+  `falcon` with `[lib] name = "falcon"`); `zig-fn-dsa-sys` is free.
 - Maven Central: the namespace `io.github.deltartificial` must be verified on the portal, and the
   POM needs `developers`.
-- npm (`falcon-wasm`), PyPI and RubyGems (`fndsa`) and NuGet (`FnDsa`) names were free when this
+- npm (`fn-dsa-wasm`), PyPI and RubyGems (`fndsa`) and NuGet (`FnDsa`) names were free when this
   was written.

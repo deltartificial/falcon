@@ -84,13 +84,13 @@ edition = "2021"
 publish = false
 
 [dependencies]
-falcon = { git = "$url", rev = "$rev" }
+zig-fn-dsa = { git = "$url", rev = "$rev" }
 EOF
     (cd "$work/consumer" && CARGO_NET_GIT_FETCH_WITH_CLI=true RUSTC_WRAPPER= cargo run --quiet --release)
 }
 
 install_go() {
-    local module=github.com/deltartificial/falcon/bindings/go source="$root"
+    local module=github.com/deltartificial/zig-fn-dsa/bindings/go source="$root"
     if [ -z "$release" ]; then
         clone
         source="$work/falcon"
@@ -103,7 +103,7 @@ install_go() {
         go mod edit -require="$module@v0.0.0-00010101000000-000000000000" -replace="$module=$source/bindings/go"
     )
     if [ -z "$release" ]; then
-        # In a clone: go generate builds zig-out/lib/libfalcon.a, which the package links.
+        # In a clone: go generate builds zig-out/lib/libfn_dsa.a, which the package links.
         (cd "$work/falcon/bindings/go" && go generate)
         (cd "$work/consumer" && go run .)
     else
@@ -116,7 +116,7 @@ install_go() {
         esac
         tar -xzf "$(release_file "falcon-$version-$target.tar.gz")" -C "$work"
         local prefix="$work/falcon-$version-$target"
-        rm -f "$prefix"/lib/libfalcon.so "$prefix"/lib/libfalcon.dylib
+        rm -f "$prefix"/lib/libfn_dsa.so "$prefix"/lib/libfn_dsa.dylib
         (cd "$work/consumer" && CGO_CFLAGS="-I$prefix/include" CGO_LDFLAGS="-L$prefix/lib" go run -tags falcon_external .)
     fi
 }
@@ -141,9 +141,9 @@ install_node() {
     if [ -z "$release" ]; then
         clone
         (cd "$work/falcon/bindings/node" && npm run --silent build && npm pack --silent --pack-destination "$(native_path "$work")" >/dev/null)
-        tarball="$work/falcon-wasm-$version.tgz"
+        tarball="$work/fn-dsa-wasm-$version.tgz"
     else
-        tarball="$(release_file "falcon-wasm-$version.tgz")"
+        tarball="$(release_file "fn-dsa-wasm-$version.tgz")"
     fi
     mkdir -p "$work/consumer"
     cp "$consumer/consumer.mjs" "$work/consumer/consumer.mjs"
@@ -185,7 +185,7 @@ EOF
         (cd "$work/consumer" && gradle --console=plain --quiet run -PzigCpu=baseline)
     else
         local jar classpath separator=:
-        jar="$(release_file "falcon-java-$version.jar")"
+        jar="$(release_file "fn-dsa-java-$version.jar")"
         [ "$os" = windows ] && separator=';'
         classpath="$(native_path "$jar")$separator."
         (
@@ -211,14 +211,14 @@ let package = Package(
     name: "consumer",
     platforms: [.macOS(.v13)],
     dependencies: [.package(path: "$work/falcon/bindings/swift")],
-    targets: [.executableTarget(name: "consumer", dependencies: [.product(name: "Falcon", package: "swift")])]
+    targets: [.executableTarget(name: "consumer", dependencies: [.product(name: "FnDsa", package: "swift")])]
 )
 EOF
     else
-        # The release's XCFramework as the binaryTarget CFalcon, under the Falcon sources.
+        # The release's XCFramework as the binaryTarget CFalcon, under the FnDsa sources.
         (cd "$work/consumer" && unzip -q "$(release_file "falcon-swift-$version.xcframework.zip")")
-        mkdir -p "$work/consumer/Sources/Falcon"
-        cp "$root/bindings/swift/Sources/Falcon/Falcon.swift" "$work/consumer/Sources/Falcon/"
+        mkdir -p "$work/consumer/Sources/FnDsa"
+        cp "$root/bindings/swift/Sources/FnDsa/Falcon.swift" "$work/consumer/Sources/FnDsa/"
         cat >"$work/consumer/Package.swift" <<EOF
 // swift-tools-version:6.0
 import PackageDescription
@@ -228,8 +228,8 @@ let package = Package(
     platforms: [.macOS(.v13)],
     targets: [
         .binaryTarget(name: "CFalcon", path: "CFalcon.xcframework"),
-        .target(name: "Falcon", dependencies: ["CFalcon"]),
-        .executableTarget(name: "consumer", dependencies: ["Falcon"]),
+        .target(name: "FnDsa", dependencies: ["CFalcon"]),
+        .executableTarget(name: "consumer", dependencies: ["FnDsa"]),
     ]
 )
 EOF

@@ -1,6 +1,6 @@
 // The Swift harness of docs/BENCH.md: the package of bindings/swift. Key generation returns the
 // encoded keys (generateEncoded); batch verification verifies a Batch prepared once.
-import Falcon
+import FnDsa
 #if canImport(Glibc)
 import Glibc
 #else

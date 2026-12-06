@@ -1,4 +1,4 @@
-import Falcon
+import FnDsa
 import Testing
 
 private let message = Array("message".utf8)

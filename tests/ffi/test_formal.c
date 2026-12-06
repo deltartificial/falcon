@@ -8,7 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "falcon.h"
+#include "fn_dsa.h"
 
 #define FIELD_MAX 4096
 

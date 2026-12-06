@@ -1,7 +1,7 @@
 //! Checks random-seed vectors from `tools/ref/generate --random LOGN COUNT [LABEL]`:
 //! zig build vectors -Doptimize=ReleaseFast -- FILE...
 const std = @import("std");
-const falcon = @import("falcon");
+const falcon = @import("fn_dsa");
 
 const Sha3_256 = std.crypto.hash.sha3.Sha3_256;
 const line_capacity: usize = 1024;

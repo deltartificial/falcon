@@ -8,14 +8,14 @@ and reject decisions of `src/verify.zig`. Solidity 0.8.24 or later, EVM Cancun (
 Foundry, as a git submodule:
 
 ```sh
-forge install deltartificial/falcon
+forge install deltartificial/zig-fn-dsa
 echo 'falcon/=lib/falcon/solidity/src/' >> remappings.txt
 ```
 
 Soldeer, as a git dependency (pin a commit):
 
 ```sh
-forge soldeer install falcon~0.0.1 --git https://github.com/deltartificial/falcon.git --rev <commit>
+forge soldeer install falcon~0.0.1 --git https://github.com/deltartificial/zig-fn-dsa.git --rev <commit>
 echo 'falcon/=dependencies/falcon-0.0.1/solidity/src/' >> remappings.txt
 ```
 

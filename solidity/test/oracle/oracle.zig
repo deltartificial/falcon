@@ -12,7 +12,7 @@
 //! Verdicts: 0 rejected, 1 accepted, 2 InvalidKey (a key of another degree too), 3 ContextTooLong,
 //! 4 InvalidExternalMu.
 const std = @import("std");
-const falcon = @import("falcon");
+const falcon = @import("fn_dsa");
 
 const Shake256 = std.crypto.hash.sha3.Shake256;
 const Sha256 = std.crypto.hash.sha2.Sha256;

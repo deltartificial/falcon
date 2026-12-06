@@ -1,4 +1,4 @@
-import Falcon
+import FnDsa
 import Foundation
 
 let vectors = URL(fileURLWithPath: #filePath).deletingLastPathComponent()

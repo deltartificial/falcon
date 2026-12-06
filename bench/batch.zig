@@ -1,5 +1,5 @@
 const std = @import("std");
-const falcon = @import("falcon");
+const falcon = @import("fn_dsa");
 
 const batch = falcon.batch;
 const logn = falcon.logn_512;

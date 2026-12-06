@@ -1,4 +1,4 @@
-rootProject.name = "falcon-java"
+rootProject.name = "fn-dsa-java"
 
 include("falcon", "falcon-kotlin")
 

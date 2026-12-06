@@ -1,5 +1,5 @@
 const std = @import("std");
-const falcon = @import("falcon");
+const falcon = @import("fn_dsa");
 
 const keygen_iterations: usize = 200;
 const sign_iterations: usize = 5_000;

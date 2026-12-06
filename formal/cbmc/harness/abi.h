@@ -4,7 +4,7 @@
 
 #include <string.h>
 
-#include "falcon.h"
+#include "fn_dsa.h"
 #include "keccak.h"
 
 /* std.crypto.secureZero, a byte loop over up to 122880 bytes, as one memset (scripts/cbmc,

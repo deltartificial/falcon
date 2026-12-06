@@ -4,7 +4,7 @@
 //! Moves that would make s2 too long to encode are undone, so s2 stays near the encoding limit
 //! while the norm climbs through s1.
 const std = @import("std");
-const falcon = @import("falcon");
+const falcon = @import("fn_dsa");
 const report = @import("report.zig");
 const case = @import("case.zig");
 

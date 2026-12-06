@@ -1,4 +1,4 @@
-# falcon
+# zig-fn-dsa
 
 Fast, zero-allocation FN-DSA (Falcon, FIPS 206) in Zig, std only.
 

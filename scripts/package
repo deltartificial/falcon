@@ -4,16 +4,16 @@
 Usage: scripts/package build DIRECTORY [KIND...]   builds the packages into DIRECTORY
        scripts/package sums DIRECTORY              writes DIRECTORY/SHA256SUMS
        scripts/package verify DIRECTORY [--swift]  checks every archive's contents and SHA256SUMS
-       scripts/package stage-crates | unstage-crates   the Zig sources in falcon-sys/zig/
+       scripts/package stage-crates | unstage-crates   the Zig sources in zig-fn-dsa-sys/zig/
 
 Kinds (default: all but swift): c, npm, python, java, dotnet, ruby, rust, solidity, swift.
 - c: falcon-<version>-<target>.tar.gz (.zip for Windows): include/, lib/ (bin/ on Windows), docs/ABI.md.
-- npm: falcon-wasm-<version>.tgz (npm pack).
+- npm: fn-dsa-wasm-<version>.tgz (npm pack).
 - python: fndsa-<version>-py3-none-<platform>.whl per platform, the shared library inside.
-- java: falcon-java-<version>.jar (falcon_jni for every platform) and falcon-kotlin-<version>.jar.
+- java: fn-dsa-java-<version>.jar (falcon_jni for every platform) and falcon-kotlin-<version>.jar.
 - dotnet: FnDsa.<version>.nupkg with runtimes/<rid>/native/ for every platform.
 - ruby: fndsa-<version>-<platform>.gem per platform, the shared library inside.
-- rust: falcon-sys-<version>.crate (with the Zig sources) and falcon-<version>.crate.
+- rust: zig-fn-dsa-sys-<version>.crate (with the Zig sources) and zig-fn-dsa-<version>.crate.
 - solidity: falcon-solidity-<version>.tar.gz, solidity/src and its README.
 - swift (macOS, or lipo/llvm-lipo on the PATH): falcon-swift-<version>.xcframework.zip, a static
   CFalcon.xcframework for macOS (arm64, x86_64), iOS (arm64) and the iOS simulator (arm64, x86_64);
@@ -54,7 +54,7 @@ class Platform:
 
     @property
     def shared(self) -> str:
-        return {"linux": "lib/libfalcon.so", "macos": "lib/libfalcon.dylib", "windows": "bin/falcon.dll"}[self.system]
+        return {"linux": "lib/libfn_dsa.so", "macos": "lib/libfn_dsa.dylib", "windows": "bin/fn_dsa.dll"}[self.system]
 
     @property
     def jni(self) -> str:
@@ -231,7 +231,7 @@ class Builder:
         names = ",".join(platform.name for platform in platforms())
         run([tool("gradle"), "--console=plain", "--quiet", "--no-configuration-cache", "clean", ":falcon:jar",
              ":falcon-kotlin:jar", f"-PfalconPlatforms={names}"], cwd=java, env={"FALCON_ZIG": zig()})
-        shutil.copy(java / f"falcon/build/libs/falcon-{self.version}.jar", self.out / f"falcon-java-{self.version}.jar")
+        shutil.copy(java / f"falcon/build/libs/falcon-{self.version}.jar", self.out / f"fn-dsa-java-{self.version}.jar")
         shutil.copy(java / f"falcon-kotlin/build/libs/falcon-kotlin-{self.version}.jar",
                     self.out / f"falcon-kotlin-{self.version}.jar")
 
@@ -268,7 +268,7 @@ class Builder:
                 cwd=ROOT / "bindings/rust", env={"FALCON_ZIG": zig(), "RUSTC_WRAPPER": ""})
         finally:
             unstage_crates()
-        for name in ["falcon-sys", "falcon"]:
+        for name in ["zig-fn-dsa-sys", "zig-fn-dsa"]:
             shutil.copy(ROOT / f"bindings/rust/target/package/{name}-{self.version}.crate", self.out)
 
     def solidity(self) -> None:
@@ -284,14 +284,14 @@ class Builder:
         for identifier, _, _, slices in XCFRAMEWORK_LIBRARIES:
             library = framework / identifier
             (library / "Headers").mkdir(parents=True)
-            archives = [self.native(platform) / "lib/libfalcon.a" for platform in slices]
+            archives = [self.native(platform) / "lib/libfn_dsa.a" for platform in slices]
             if len(archives) == 1:
-                shutil.copy(archives[0], library / "libfalcon.a")
+                shutil.copy(archives[0], library / "libfn_dsa.a")
             else:
-                run([lipo, "-create", *archives, "-output", library / "libfalcon.a"])
-            shutil.copy(ROOT / "include/falcon.h", library / "Headers/falcon.h")
+                run([lipo, "-create", *archives, "-output", library / "libfn_dsa.a"])
+            shutil.copy(ROOT / "include/fn_dsa.h", library / "Headers/fn_dsa.h")
             (library / "Headers/module.modulemap").write_text(
-                'module CFalcon {\n    header "falcon.h"\n    export *\n}\n')
+                'module CFalcon {\n    header "fn_dsa.h"\n    export *\n}\n')
         (framework / "Info.plist").write_text(xcframework_plist())
         write_zip(self.out / f"falcon-swift-{self.version}.xcframework.zip", framework, "CFalcon.xcframework")
 
@@ -304,13 +304,13 @@ def xcframework_plist() -> str:
         variant_entry = f"\t\t\t<key>SupportedPlatformVariant</key>\n\t\t\t<string>{variant}</string>\n" if variant else ""
         libraries.append(f"""\t\t<dict>
 \t\t\t<key>BinaryPath</key>
-\t\t\t<string>libfalcon.a</string>
+\t\t\t<string>libfn_dsa.a</string>
 \t\t\t<key>HeadersPath</key>
 \t\t\t<string>Headers</string>
 \t\t\t<key>LibraryIdentifier</key>
 \t\t\t<string>{identifier}</string>
 \t\t\t<key>LibraryPath</key>
-\t\t\t<string>libfalcon.a</string>
+\t\t\t<string>libfn_dsa.a</string>
 \t\t\t<key>SupportedArchitectures</key>
 \t\t\t<array>
 {architectures}\t\t\t</array>
@@ -347,8 +347,8 @@ CRATE_SOURCES = ["build.zig", "build.zig.zon", "src", "include"]
 
 
 def stage_crates() -> None:
-    """The Zig sources the packaged falcon-sys builds from, in bindings/rust/falcon-sys/zig/."""
-    staged = ROOT / "bindings/rust/falcon-sys/zig"
+    """The Zig sources the packaged zig-fn-dsa-sys builds from, in bindings/rust/zig-fn-dsa-sys/zig/."""
+    staged = ROOT / "bindings/rust/zig-fn-dsa-sys/zig"
     unstage_crates()
     staged.mkdir()
     for name in CRATE_SOURCES:
@@ -360,7 +360,7 @@ def stage_crates() -> None:
 
 
 def unstage_crates() -> None:
-    shutil.rmtree(ROOT / "bindings/rust/falcon-sys/zig", ignore_errors=True)
+    shutil.rmtree(ROOT / "bindings/rust/zig-fn-dsa-sys/zig", ignore_errors=True)
 
 
 def build(out: Path, kinds: list[str]) -> None:
@@ -486,12 +486,12 @@ class Verifier:
                 self.expected[f"falcon-{v}-{platform.archive}.tar.gz"] = lambda a, p=platform: self.c(a, p)
             self.expected[f"fndsa-{v}-py3-none-{platform.wheel}.whl"] = lambda a, p=platform: self.wheel(a, p)
             self.expected[f"fndsa-{v}-{platform.gem}.gem"] = lambda a, p=platform: self.gem(a, p)
-        self.expected[f"falcon-wasm-{v}.tgz"] = self.npm
-        self.expected[f"falcon-java-{v}.jar"] = self.java
+        self.expected[f"fn-dsa-wasm-{v}.tgz"] = self.npm
+        self.expected[f"fn-dsa-java-{v}.jar"] = self.java
         self.expected[f"falcon-kotlin-{v}.jar"] = self.kotlin
         self.expected[f"FnDsa.{v}.nupkg"] = self.nupkg
-        self.expected[f"falcon-sys-{v}.crate"] = self.sys_crate
-        self.expected[f"falcon-{v}.crate"] = self.crate
+        self.expected[f"zig-fn-dsa-sys-{v}.crate"] = self.sys_crate
+        self.expected[f"zig-fn-dsa-{v}.crate"] = self.crate
         self.expected[f"falcon-solidity-{v}.tar.gz"] = self.solidity
         if swift:
             self.expected[f"falcon-swift-{v}.xcframework.zip"] = self.swift
@@ -520,15 +520,15 @@ class Verifier:
 
     def c(self, archive: Archive, platform: Platform) -> None:
         prefix = f"falcon-{self.version}-{platform.archive}"
-        names = ["include/falcon.h", "docs/ABI.md"]
+        names = ["include/fn_dsa.h", "docs/ABI.md"]
         if platform.system == "windows":
-            names += ["lib/falcon_static.lib", "lib/falcon.lib", "bin/falcon.dll", "bin/falcon.pdb"]
+            names += ["lib/fn_dsa_static.lib", "lib/fn_dsa.lib", "bin/fn_dsa.dll", "bin/fn_dsa.pdb"]
         else:
-            names += ["lib/libfalcon.a", platform.shared]
+            names += ["lib/libfn_dsa.a", platform.shared]
         self.entries(archive, {f"{prefix}/{name}" for name in names})
         self.library(archive, f"{prefix}/{platform.shared}", platform.machine)
-        if archive.files.get(f"{prefix}/include/falcon.h") != (ROOT / "include/falcon.h").read_bytes():
-            self.error(f"{archive.path.name}: include/falcon.h differs from the repository's")
+        if archive.files.get(f"{prefix}/include/fn_dsa.h") != (ROOT / "include/fn_dsa.h").read_bytes():
+            self.error(f"{archive.path.name}: include/fn_dsa.h differs from the repository's")
 
     def wheel(self, archive: Archive, platform: Platform) -> None:
         library = Path(platform.shared).name
@@ -549,8 +549,8 @@ class Verifier:
 
     def npm(self, archive: Archive) -> None:
         self.entries(archive, {"package/package.json", "package/falcon.js", "package/falcon.d.ts",
-                               "package/wasm/falcon.wasm", "package/README.md"})
-        self.library(archive, "package/wasm/falcon.wasm", "wasm")
+                               "package/wasm/fn_dsa.wasm", "package/README.md"})
+        self.library(archive, "package/wasm/fn_dsa.wasm", "wasm")
 
     def java(self, archive: Archive) -> None:
         natives = {f"falcon/native/{platform.name}/{platform.jni}" for platform in platforms()}
@@ -572,15 +572,15 @@ class Verifier:
             self.library(archive, f"runtimes/{platform.rid}/native/{Path(platform.shared).name}", platform.machine)
 
     def sys_crate(self, archive: Archive) -> None:
-        prefix = re.escape(f"falcon-sys-{self.version}")
-        required = {f"falcon-sys-{self.version}/{name}" for name in
+        prefix = re.escape(f"zig-fn-dsa-sys-{self.version}")
+        required = {f"zig-fn-dsa-sys-{self.version}/{name}" for name in
                     ["Cargo.toml", "Cargo.toml.orig", "build.rs", "src/lib.rs", "tests/header.rs", "zig/build.zig",
-                     "zig/build.zig.zon", "zig/include/falcon.h", "zig/src/root.zig", "zig/src/ffi.zig"]}
+                     "zig/build.zig.zon", "zig/include/fn_dsa.h", "zig/src/root.zig", "zig/src/ffi.zig"]}
         self.entries(archive, required, rf"{prefix}/(Cargo\.lock|\.cargo_vcs_info\.json|zig/src/[\w/]+\.zig)")
 
     def crate(self, archive: Archive) -> None:
-        prefix = re.escape(f"falcon-{self.version}")
-        required = {f"falcon-{self.version}/{name}" for name in ["Cargo.toml", "Cargo.toml.orig", "src/lib.rs"]}
+        prefix = re.escape(f"zig-fn-dsa-{self.version}")
+        required = {f"zig-fn-dsa-{self.version}/{name}" for name in ["Cargo.toml", "Cargo.toml.orig", "src/lib.rs"]}
         self.entries(archive, required, rf"{prefix}/(Cargo\.lock|\.cargo_vcs_info\.json|tests/[\w/]+\.rs|examples/\w+\.rs)")
 
     def solidity(self, archive: Archive) -> None:
@@ -594,16 +594,16 @@ class Verifier:
         required = {"CFalcon.xcframework/Info.plist"}
         for identifier, expected in XCFRAMEWORK_OBJECTS.items():
             library = f"CFalcon.xcframework/{identifier}"
-            required |= {f"{library}/libfalcon.a", f"{library}/Headers/falcon.h", f"{library}/Headers/module.modulemap"}
-            data = archive.files.get(f"{library}/libfalcon.a")
+            required |= {f"{library}/libfn_dsa.a", f"{library}/Headers/fn_dsa.h", f"{library}/Headers/module.modulemap"}
+            data = archive.files.get(f"{library}/libfn_dsa.a")
             if data is None:
                 continue
             found = {(machine(item), *(build_version(item) or (0, "none"))) for item in objects(data)}
             if found != expected:
-                self.error(f"{archive.path.name}: {identifier}/libfalcon.a has (machine, platform, minimum) "
+                self.error(f"{archive.path.name}: {identifier}/libfn_dsa.a has (machine, platform, minimum) "
                            f"{sorted(found)}, expected {sorted(expected)}")
-            if archive.files.get(f"{library}/Headers/falcon.h") != (ROOT / "include/falcon.h").read_bytes():
-                self.error(f"{archive.path.name}: {identifier}/Headers/falcon.h differs from the repository's")
+            if archive.files.get(f"{library}/Headers/fn_dsa.h") != (ROOT / "include/fn_dsa.h").read_bytes():
+                self.error(f"{archive.path.name}: {identifier}/Headers/fn_dsa.h differs from the repository's")
         self.entries(archive, required)
         if archive.files.get("CFalcon.xcframework/Info.plist", b"").decode() != xcframework_plist():
             self.error(f"{archive.path.name}: Info.plist differs from the one scripts/package writes")

@@ -2,7 +2,7 @@
 //! `logn seed randomness context identifier message` in hex ("-" when empty), and answers
 //! `signing_key verifying_key signature`.
 const std = @import("std");
-const falcon = @import("falcon");
+const falcon = @import("fn_dsa");
 const report = @import("report.zig");
 const case = @import("case.zig");
 

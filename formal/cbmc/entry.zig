@@ -4,7 +4,7 @@
 //! `cbmc_zig_panic`, which the harnesses define as a failed CBMC assertion.
 
 const std = @import("std");
-const falcon = @import("falcon");
+const falcon = @import("fn_dsa");
 const ffi = @import("ffi");
 
 comptime {

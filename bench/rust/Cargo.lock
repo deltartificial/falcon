@@ -3,19 +3,19 @@
 version = 4
 
 [[package]]
-name = "falcon"
-version = "0.0.1"
-dependencies = [
- "falcon-sys",
-]
-
-[[package]]
 name = "falcon-bench"
 version = "0.0.0"
 dependencies = [
- "falcon",
+ "zig-fn-dsa",
 ]
 
 [[package]]
-name = "falcon-sys"
+name = "zig-fn-dsa"
+version = "0.0.1"
+dependencies = [
+ "zig-fn-dsa-sys",
+]
+
+[[package]]
+name = "zig-fn-dsa-sys"
 version = "0.0.1"

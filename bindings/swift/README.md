@@ -1,11 +1,11 @@
 # Swift bindings
 
-SwiftPM package `Falcon` over the C ABI, linking `libfalcon.a` statically through the `CFalcon`
+SwiftPM package `Falcon` over the C ABI, linking `libfn_dsa.a` statically through the `CFalcon`
 system library target. Swift 6, macOS 13 or later, iOS 14 or later (through the XCFramework) and
 Linux; no Foundation in the library.
 
 ```swift
-import Falcon
+import FnDsa
 
 let (signingKey, verifyingKey) = try SigningKey.generate(degree: .falcon512) // seed: 32 bytes, SystemRandomNumberGenerator when omitted
 let signature = try signingKey.sign(Array("message".utf8), context: Array("context".utf8)) // 40 random bytes
@@ -27,8 +27,8 @@ keys of `generate` without decoding them.
 ## Linking
 
 `build-native` runs `zig build -Doptimize=ReleaseFast` at the repository root into `.native/`
-(on macOS for macOS 13 and this CPU) and keeps only `libfalcon.a`; the package links it with
-`-L .native/lib` (plus `-lpthread -lm` on Linux) and reads `include/falcon.h` in place. SwiftPM
+(on macOS for macOS 13 and this CPU) and keeps only `libfn_dsa.a`; the package links it with
+`-L .native/lib` (plus `-lpthread -lm` on Linux) and reads `include/fn_dsa.h` in place. SwiftPM
 takes packages from the root of a repository only, so use a clone as a local dependency; versions
 come from the repository's tags.
 
@@ -44,10 +44,10 @@ swift run -c release falcon-bench
 ```
 
 Releases ship `falcon-swift-<version>.xcframework.zip`: `CFalcon.xcframework`, the static library
-with `falcon.h` and its module map for macOS 11.0 (`macos-arm64_x86_64`), iOS 14.0 devices
+with `fn_dsa.h` and its module map for macOS 11.0 (`macos-arm64_x86_64`), iOS 14.0 devices
 (`ios-arm64`) and the iOS 14.0 simulator (`ios-arm64_x86_64-simulator`), all cross-compiled by Zig
 without the Apple SDKs. A package can take it as `.binaryTarget(name: "CFalcon", url: "<release
-URL>", checksum: "<its SHA-256, in the release notes>")` and build `Sources/Falcon/Falcon.swift` in a
+URL>", checksum: "<its SHA-256, in the release notes>")` and build `Sources/FnDsa/Falcon.swift` in a
 target depending on it. There is no `Package.swift` at the repository root:
 [docs/RELEASE.md](../../docs/RELEASE.md) says why.
 
@@ -61,7 +61,7 @@ library of `build-native`, so that Xcode builds the package, its tests included,
 scripts/package build dist swift      # at the repository root; Zig and lipo
 unzip dist/falcon-swift-*.xcframework.zip -d bindings/swift
 cd bindings/swift
-FALCON_XCFRAMEWORK=1 xcodebuild test -scheme Falcon -destination 'platform=iOS Simulator,name=iPhone 16'
+FALCON_XCFRAMEWORK=1 xcodebuild test -scheme FnDsa -destination 'platform=iOS Simulator,name=iPhone 16'
 ```
 
 CI (`.github/workflows/ios.yml`) checks the platform and minimum iOS of each library with `otool`,
@@ -74,7 +74,7 @@ macOS and Linux. iOS 14.0 runs on every device iOS 13 did and is the first with 
 With every binding in [docs/BINDINGS.md](../../docs/BINDINGS.md).
 
 `falcon-bench` times the calls of [`bindings/bench.c`](../bench.c) (decoded keys, "message", empty
-context, raw; best of 5 rounds), both linked against the same `libfalcon.a`, best of 6 alternating
+context, raw; best of 5 rounds), both linked against the same `libfn_dsa.a`, best of 6 alternating
 runs, µs per call:
 
 | Call | C ABI | Swift | Overhead |

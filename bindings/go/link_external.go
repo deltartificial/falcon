@@ -1,7 +1,7 @@
 //go:build falcon_external
 
-package falcon
+package fndsa
 
-// #cgo LDFLAGS: -lfalcon
+// #cgo LDFLAGS: -lfn_dsa
 // #cgo linux LDFLAGS: -lm -lpthread
 import "C"

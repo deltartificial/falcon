@@ -141,7 +141,7 @@ jobs:
 
   # The Zig steps of scripts/check that apply on Windows, and the Java and Kotlin, Ruby and .NET
   # bindings. Not here: the DST harness (POSIX only), the Rust bindings (no Windows target in
-  # falcon-sys/build.rs), the Go, Python, Node and Swift bindings, and the vectors check (covered
+  # zig-fn-dsa-sys/build.rs), the Go, Python, Node and Swift bindings, and the vectors check (covered
   # by the jobs above).
   windows:
     name: zig (windows-latest)

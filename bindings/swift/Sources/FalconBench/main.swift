@@ -1,5 +1,5 @@
 // The calls of bindings/bench.c through the Swift API: best of 5 rounds, microseconds per call.
-import Falcon
+import FnDsa
 
 let rounds = 5
 let signIterations = 2000

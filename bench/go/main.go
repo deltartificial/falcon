@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"time"
 
-	falcon "github.com/deltartificial/falcon/bindings/go"
+	fndsa "github.com/deltartificial/zig-fn-dsa/bindings/go"
 )
 
 const (
@@ -23,7 +23,7 @@ const (
 var message = []byte("message")
 
 type config struct {
-	degrees    []falcon.Degree
+	degrees    []fndsa.Degree
 	iterations int
 	warmup     int
 	threads    int
@@ -35,7 +35,7 @@ func fail(what string) {
 }
 
 func parse() config {
-	c := config{degrees: []falcon.Degree{falcon.Falcon512, falcon.Falcon1024}, iterations: 30, warmup: 3}
+	c := config{degrees: []fndsa.Degree{fndsa.Falcon512, fndsa.Falcon1024}, iterations: 30, warmup: 3}
 	arguments := os.Args[1:]
 	for i := 0; i < len(arguments); i += 2 {
 		if i+1 >= len(arguments) {
@@ -53,9 +53,9 @@ func parse() config {
 		case "--params":
 			switch value {
 			case "512":
-				c.degrees = []falcon.Degree{falcon.Falcon512}
+				c.degrees = []fndsa.Degree{fndsa.Falcon512}
 			case "1024":
-				c.degrees = []falcon.Degree{falcon.Falcon1024}
+				c.degrees = []fndsa.Degree{fndsa.Falcon1024}
 			case "all":
 			default:
 				fail("--params is 512, 1024 or all")
@@ -124,29 +124,29 @@ func must(err error) {
 	}
 }
 
-func run(c config, degree falcon.Degree) {
+func run(c config, degree fndsa.Degree) {
 	logn := 9
-	if degree == falcon.Falcon1024 {
+	if degree == fndsa.Falcon1024 {
 		logn = 10
 	}
-	var seed [falcon.SeedSize]byte
+	var seed [fndsa.SeedSize]byte
 	for i := range seed {
 		seed[i] = byte(i)
 	}
-	signingKey, verifyingKey, err := falcon.GenerateKey(degree, seed)
+	signingKey, verifyingKey, err := fndsa.GenerateKey(degree, seed)
 	must(err)
-	var randomness [falcon.RandomnessSize]byte
-	reference, err := signingKey.Sign(randomness, nil, falcon.HashRaw, message)
+	var randomness [fndsa.RandomnessSize]byte
+	reference, err := signingKey.Sign(randomness, nil, fndsa.HashRaw, message)
 	must(err)
-	must(verifyingKey.Verify(reference, nil, falcon.HashRaw, message))
+	must(verifyingKey.Verify(reference, nil, fndsa.HashRaw, message))
 
 	counter := uint64(0)
 	emit(c, "keygen", logn, keygenBatch, 1, sample(c, func() int64 {
 		start := time.Now()
 		for range keygenBatch {
-			var keySeed [falcon.SeedSize]byte
+			var keySeed [fndsa.SeedSize]byte
 			binary.LittleEndian.PutUint64(keySeed[:], counter)
-			_, _, err := falcon.GenerateKeyEncoded(degree, keySeed)
+			_, _, err := fndsa.GenerateKeyEncoded(degree, keySeed)
 			must(err)
 			counter++
 		}
@@ -155,41 +155,41 @@ func run(c config, degree falcon.Degree) {
 
 	counter = 0
 	emit(c, "sign", logn, signBatch, 1, sample(c, func() int64 {
-		var last falcon.Signature
+		var last fndsa.Signature
 		start := time.Now()
 		for range signBatch {
-			var randomness [falcon.RandomnessSize]byte
+			var randomness [fndsa.RandomnessSize]byte
 			binary.LittleEndian.PutUint64(randomness[:], counter)
-			signature, err := signingKey.Sign(randomness, nil, falcon.HashRaw, message)
+			signature, err := signingKey.Sign(randomness, nil, fndsa.HashRaw, message)
 			must(err)
 			last = signature
 			counter++
 		}
 		elapsed := time.Since(start).Nanoseconds()
-		must(verifyingKey.Verify(last, nil, falcon.HashRaw, message))
+		must(verifyingKey.Verify(last, nil, fndsa.HashRaw, message))
 		return elapsed
 	}), fmt.Sprintf("%08x", fnv1a(reference)))
 
 	emit(c, "verify", logn, verifyBatch, 1, sample(c, func() int64 {
 		start := time.Now()
 		for range verifyBatch {
-			must(verifyingKey.Verify(reference, nil, falcon.HashRaw, message))
+			must(verifyingKey.Verify(reference, nil, fndsa.HashRaw, message))
 		}
 		return time.Since(start).Nanoseconds()
 	}), "")
 
-	items := make([]falcon.BatchItem, batchItems)
+	items := make([]fndsa.BatchItem, batchItems)
 	for i := range items {
 		itemMessage := counterBytes(8, uint64(i))
-		var randomness [falcon.RandomnessSize]byte
+		var randomness [fndsa.RandomnessSize]byte
 		binary.LittleEndian.PutUint64(randomness[:], uint64(i))
-		signature, err := signingKey.Sign(randomness, nil, falcon.HashRaw, itemMessage)
+		signature, err := signingKey.Sign(randomness, nil, fndsa.HashRaw, itemMessage)
 		must(err)
-		items[i] = falcon.BatchItem{Key: verifyingKey, Signature: signature, HashID: falcon.HashRaw, Message: itemMessage}
+		items[i] = fndsa.BatchItem{Key: verifyingKey, Signature: signature, HashID: fndsa.HashRaw, Message: itemMessage}
 	}
 	emit(c, "batch-verify", logn, batchItems, c.threads, sample(c, func() int64 {
 		start := time.Now()
-		results := falcon.VerifyBatch(items, c.threads)
+		results := fndsa.VerifyBatch(items, c.threads)
 		elapsed := time.Since(start).Nanoseconds()
 		for _, valid := range results {
 			if !valid {

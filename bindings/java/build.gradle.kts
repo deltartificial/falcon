@@ -25,7 +25,7 @@ subprojects {
             pom {
                 name = project.name
                 description = "FN-DSA (Falcon) signatures over the C ABI of the Zig library"
-                url = "https://github.com/deltartificial/falcon"
+                url = "https://github.com/deltartificial/zig-fn-dsa"
                 licenses {
                     license {
                         name = "MIT License"
@@ -37,8 +37,8 @@ subprojects {
                     }
                 }
                 scm {
-                    url = "https://github.com/deltartificial/falcon"
-                    connection = "scm:git:https://github.com/deltartificial/falcon.git"
+                    url = "https://github.com/deltartificial/zig-fn-dsa"
+                    connection = "scm:git:https://github.com/deltartificial/zig-fn-dsa.git"
                 }
             }
         }

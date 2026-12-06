@@ -12,7 +12,7 @@ exported() {
 status=0
 for target in native x86_64-linux aarch64-linux; do
     "$ZIG" build -Doptimize=ReleaseFast -Dtarget="$target" -p "$prefix/$target"
-    for library in "$prefix/$target"/lib/libfalcon.*; do
+    for library in "$prefix/$target"/lib/libfn_dsa.*; do
         if ! diff -u tests/ffi/symbols.txt <(exported "$library"); then
             printf '%s: unexpected exports\n' "${library#"$prefix"/}"
             status=1

@@ -58,7 +58,7 @@ step "fmt" "$ZIG" fmt --check build.zig src bench tools formal/cbmc
 check_rust() {
     local manifest=bindings/rust/Cargo.toml
     RUSTC_WRAPPER= FALCON_ZIG="$ZIG" cargo test $cargo_offline --locked --all-features --manifest-path "$manifest" &&
-        RUSTC_WRAPPER= FALCON_ZIG="$ZIG" cargo build $cargo_offline --locked --no-default-features --manifest-path "$manifest" -p falcon
+        RUSTC_WRAPPER= FALCON_ZIG="$ZIG" cargo build $cargo_offline --locked --no-default-features --manifest-path "$manifest" -p zig-fn-dsa
 }
 if command -v cargo >/dev/null 2>&1; then
     step "vectors regenerated from fn-dsa match" check_vectors

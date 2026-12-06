@@ -71,7 +71,7 @@ val jniTasks = (crossPlatforms ?: listOf("$hostSystem-$hostArch")).map { platfor
     tasks.register<Exec>("jni$taskSuffix") {
         dependsOn(zigBuild)
         val source = file("src/main/c/falcon_jni.c")
-        val library = prefix.resolve(if (system == "windows") "lib/falcon_static.lib" else "lib/libfalcon.a")
+        val library = prefix.resolve(if (system == "windows") "lib/fn_dsa_static.lib" else "lib/libfn_dsa.a")
         val name = mapOf("macos" to "libfalcon_jni.dylib", "windows" to "falcon_jni.dll", "linux" to "libfalcon_jni.so")
             .getValue(system)
         val output = nativeResources.get().asFile.resolve("falcon/native/$platform/$name")

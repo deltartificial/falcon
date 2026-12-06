@@ -1,7 +1,7 @@
 # Rust bindings
 
-- `falcon-sys`: raw declarations of `include/falcon.h` (hand-written; a test checks every constant
-  and function against the header). Its build script builds `libfalcon.a` with Zig and links it
+- `zig-fn-dsa-sys`: raw declarations of `include/fn_dsa.h` (hand-written; a test checks every constant
+  and function against the header). Its build script builds `libfn_dsa.a` with Zig and links it
   statically.
 - `falcon`: safe API. `no_std`; the default `std` feature adds `std::error::Error` and, through
   `alloc`, `SigningKey::decode`, which boxes the 120 KiB decoded signing key. Without `alloc`, use
@@ -11,7 +11,7 @@
   core, with the results of one-by-one verification.
 
 ```rust
-use falcon::{Falcon512, HashId, KeyPair, SigningKey, VerifyingKey};
+use zig_fn_dsa::{Falcon512, HashId, KeyPair, SigningKey, VerifyingKey};
 
 let pair = KeyPair::<Falcon512>::generate(&seed); // seed: [u8; 32] from a CSPRNG
 let mut signing_key = SigningKey::<Falcon512>::decode(pair.signing_key.as_bytes())?;
@@ -25,7 +25,7 @@ Keys and signatures are byte-identical to the `fn-dsa` crate given the same seed
 
 ## Build
 
-`falcon-sys/build.rs` runs `zig build -Doptimize=ReleaseFast -Dtarget=<target>` at the repository
+`zig-fn-dsa-sys/build.rs` runs `zig build -Doptimize=ReleaseFast -Dtarget=<target>` at the repository
 root, installing into `OUT_DIR`. Targets: `{aarch64,x86_64}-apple-darwin` and
 `{aarch64,x86_64}-unknown-linux-{gnu,musl}`; the target's baseline CPU, or the host CPU under
 `RUSTFLAGS="-C target-cpu=native"`.
@@ -35,7 +35,7 @@ root, installing into `OUT_DIR`. Targets: `{aarch64,x86_64}-apple-darwin` and
 | `FALCON_ZIG` | zig binary (default `zig`, version in `build.zig.zon`) |
 | `FALCON_ZIG_JOBS` | passed to zig as `-j<N>`, the most concurrent jobs |
 | `FALCON_ZIG_TARGET` | Zig `-Dtarget`, for a cargo target without a mapping |
-| `FALCON_LIB_DIR` | link the prebuilt `libfalcon.a` of this directory, without Zig |
+| `FALCON_LIB_DIR` | link the prebuilt `libfn_dsa.a` of this directory, without Zig |
 
 ```sh
 cd bindings/rust
@@ -43,7 +43,7 @@ cargo test --all-features
 cargo run --release --example bench   # this crate against fn-dsa
 ```
 
-From git: `falcon = { git = "https://github.com/deltartificial/falcon" }` (Zig on the PATH).
-`scripts/package rust` copies the Zig sources into `falcon-sys/zig/` and runs `cargo package`: the
-packaged `falcon-sys` builds them from there. Overhead per call:
+From git: `falcon = { git = "https://github.com/deltartificial/zig-fn-dsa" }` (Zig on the PATH).
+`scripts/package rust` copies the Zig sources into `zig-fn-dsa-sys/zig/` and runs `cargo package`: the
+packaged `zig-fn-dsa-sys` builds them from there. Overhead per call:
 [docs/BINDINGS.md](../../docs/BINDINGS.md).

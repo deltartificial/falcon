@@ -1,4 +1,4 @@
-import Falcon
+import FnDsa
 
 let (signingKey, verifyingKey) = try SigningKey.generate(degree: .falcon512, seed: [UInt8](repeating: 42, count: 32))
 let signature = try signingKey.sign(Array("message".utf8), context: Array("context".utf8))

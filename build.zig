@@ -20,7 +20,7 @@ const formal_vector_files = [_][]const u8{
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
-    const module = b.addModule("falcon", .{
+    const module = b.addModule("fn_dsa", .{
         .root_source_file = b.path("src/root.zig"),
         .target = target,
         .optimize = optimize,
@@ -73,7 +73,7 @@ fn addBench(b: *std.Build, module: *std.Build.Module, target: std.Build.Resolved
         .root_source_file = b.path("bench/main.zig"),
         .target = target,
         .optimize = .ReleaseFast,
-        .imports = &.{.{ .name = "falcon", .module = module }},
+        .imports = &.{.{ .name = "fn_dsa", .module = module }},
     });
     const bench = b.addExecutable(.{ .name = "bench", .root_module = bench_module });
     const step = b.step("bench", "Time key generation, signing and verification (build with -Doptimize=ReleaseFast)");
@@ -85,7 +85,7 @@ fn addBenchBatch(b: *std.Build, module: *std.Build.Module, target: std.Build.Res
         .root_source_file = b.path("bench/batch.zig"),
         .target = target,
         .optimize = .ReleaseFast,
-        .imports = &.{.{ .name = "falcon", .module = module }},
+        .imports = &.{.{ .name = "fn_dsa", .module = module }},
     });
     const bench = b.addExecutable(.{ .name = "bench-batch", .root_module = bench_module });
     const step = b.step("bench-batch", "Time batch verification across threads (build with -Doptimize=ReleaseFast)");
@@ -117,7 +117,7 @@ fn addBenchHarness(b: *std.Build, module: *std.Build.Module, target: std.Build.R
             .root_source_file = b.path("bench/zig/main.zig"),
             .target = target,
             .optimize = .ReleaseFast,
-            .imports = &.{.{ .name = "falcon", .module = variant.falcon }},
+            .imports = &.{.{ .name = "fn_dsa", .module = variant.falcon }},
         });
         harness_module.addOptions("harness_options", options);
         const harness = b.addExecutable(.{ .name = variant.name, .root_module = harness_module });
@@ -138,7 +138,7 @@ fn addDudect(b: *std.Build, target: std.Build.ResolvedTarget) void {
         .root_source_file = b.path("tools/dudect.zig"),
         .target = target,
         .optimize = .ReleaseFast,
-        .imports = &.{.{ .name = "falcon", .module = falcon }},
+        .imports = &.{.{ .name = "fn_dsa", .module = falcon }},
     });
     const dudect = b.addExecutable(.{ .name = "dudect", .root_module = dudect_module });
     const run = b.addRunArtifact(dudect);
@@ -157,7 +157,7 @@ fn addVectors(
         .root_source_file = b.path("tools/random_vectors.zig"),
         .target = target,
         .optimize = optimize,
-        .imports = &.{.{ .name = "falcon", .module = module }},
+        .imports = &.{.{ .name = "fn_dsa", .module = module }},
     });
     const vectors = b.addExecutable(.{ .name = "random-vectors", .root_module = vectors_module });
     const run = b.addRunArtifact(vectors);
@@ -166,8 +166,8 @@ fn addVectors(
     step.dependOn(&run.step);
 }
 
-/// C ABI: libfalcon.a and the shared library in zig-out/lib, falcon.h in zig-out/include. For iOS
-/// only libfalcon.a: a shared library would link libSystem from the iOS SDK, and apps link static.
+/// C ABI: libfn_dsa.a and the shared library in zig-out/lib, fn_dsa.h in zig-out/include. For iOS
+/// only libfn_dsa.a: a shared library would link libSystem from the iOS SDK, and apps link static.
 fn addFfi(
     b: *std.Build,
     module: *std.Build.Module,
@@ -180,18 +180,18 @@ fn addFfi(
         .optimize = optimize,
         .pic = true,
         .link_libc = true,
-        .imports = &.{.{ .name = "falcon", .module = module }},
+        .imports = &.{.{ .name = "fn_dsa", .module = module }},
     });
     const step = b.step("test-ffi", "Run the C tests against the static and the shared library");
     const linkages: []const std.builtin.LinkMode = if (target.result.os.tag == .ios) &.{.static} else &.{ .static, .dynamic };
     for (linkages) |linkage| {
-        // LLVM: the self-hosted x86_64 backend of Zig 0.15.2 can write a malformed libfalcon.a.
-        const library = b.addLibrary(.{ .name = "falcon", .root_module = ffi_module, .linkage = linkage, .use_llvm = true });
-        library.installHeader(b.path("include/falcon.h"), "falcon.h");
-        // On Windows the static library and the import library of the DLL are both falcon.lib.
+        // LLVM: the self-hosted x86_64 backend of Zig 0.15.2 can write a malformed libfn_dsa.a.
+        const library = b.addLibrary(.{ .name = "fn_dsa", .root_module = ffi_module, .linkage = linkage, .use_llvm = true });
+        library.installHeader(b.path("include/fn_dsa.h"), "fn_dsa.h");
+        // On Windows the static library and the import library of the DLL are both fn_dsa.lib.
         const windows_static = linkage == .static and target.result.os.tag == .windows;
         const install = b.addInstallArtifact(library, .{
-            .dest_sub_path = if (windows_static) "falcon_static.lib" else null,
+            .dest_sub_path = if (windows_static) "fn_dsa_static.lib" else null,
         });
         b.getInstallStep().dependOn(&install.step);
         step.dependOn(&addFfiTest(b, library, target, optimize).step);
@@ -203,7 +203,7 @@ fn addFfi(
     }
 }
 
-/// The C ABI as zig-out/wasm/falcon.wasm for wasm32-freestanding (simd128), single-threaded, so
+/// The C ABI as zig-out/wasm/fn_dsa.wasm for wasm32-freestanding (simd128), single-threaded, so
 /// without `falcon_verify_batch`. It exports its memory and `__heap_base`, above which the caller
 /// manages every buffer.
 fn addWasm(b: *std.Build) void {
@@ -226,14 +226,14 @@ fn addWasm(b: *std.Build) void {
         .optimize = .ReleaseFast,
         .single_threaded = true,
         .strip = true,
-        .imports = &.{.{ .name = "falcon", .module = wasm_falcon }},
+        .imports = &.{.{ .name = "fn_dsa", .module = wasm_falcon }},
     });
-    const wasm = b.addExecutable(.{ .name = "falcon", .root_module = wasm_module });
+    const wasm = b.addExecutable(.{ .name = "fn_dsa", .root_module = wasm_module });
     wasm.entry = .disabled;
     wasm.rdynamic = true;
     wasm_module.export_symbol_names = &.{"__heap_base"};
     const install = b.addInstallArtifact(wasm, .{ .dest_dir = .{ .override = .{ .custom = "wasm" } } });
-    const step = b.step("wasm", "Build zig-out/wasm/falcon.wasm (wasm32-freestanding, ReleaseFast)");
+    const step = b.step("wasm", "Build zig-out/wasm/fn_dsa.wasm (wasm32-freestanding, ReleaseFast)");
     step.dependOn(&install.step);
 }
 
@@ -326,7 +326,7 @@ fn addSimulation(
         .root_source_file = b.path("dst/main.zig"),
         .target = target,
         .optimize = optimize,
-        .imports = &.{.{ .name = "falcon", .module = faulty_module }},
+        .imports = &.{.{ .name = "fn_dsa", .module = faulty_module }},
     });
     const simulation = b.addExecutable(.{ .name = "dst", .root_module = simulation_module });
     const run = b.addRunArtifact(simulation);
@@ -339,7 +339,7 @@ fn addSimulation(
         .root_source_file = b.path("dst/fuzz.zig"),
         .target = target,
         .optimize = optimize,
-        .imports = &.{.{ .name = "falcon", .module = module }},
+        .imports = &.{.{ .name = "fn_dsa", .module = module }},
     });
     const fuzz_tests = b.addTest(.{ .name = "fuzz", .root_module = fuzz_module });
     b.top_level_steps.get("test").?.step.dependOn(&b.addRunArtifact(fuzz_tests).step);

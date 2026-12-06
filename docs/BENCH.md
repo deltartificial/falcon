@@ -20,12 +20,12 @@ bench/charts                               # docs/charts from the latest result 
 | --- | --- | --- |
 | `zig` | `bench/zig` | the Zig API (`falcon.generate`, `SigningKey.sign`, `VerifyingKey.verify`, `batch.verifyBatch`) |
 | `zig-unhardened` | `bench/zig` | the same, signing only, against a build that skips the check of every signature (below) |
-| `c` | `bench/c` | the C ABI of `zig-out/lib/libfalcon.a` |
-| `rust` | `bench/rust` | the `falcon` crate, linked with the same `libfalcon.a` (`FALCON_LIB_DIR`) |
+| `c` | `bench/c` | the C ABI of `zig-out/lib/libfn_dsa.a` |
+| `rust` | `bench/rust` | the `falcon` crate, linked with the same `libfn_dsa.a` (`FALCON_LIB_DIR`) |
 | `go` | `bench/go` | the cgo package of `bindings/go` |
 | `python` | `bench/python` | the ctypes package of `bindings/python` |
 | `node` | `bench/node/native.mjs` | `bench/node/addon.c`, an N-API addon over the C ABI (the repository has no native Node binding; this is the thinnest one) |
-| `node-wasm` | `bench/node/wasm.mjs` | the WebAssembly package of `bindings/node`, `zig-out/wasm/falcon.wasm` |
+| `node-wasm` | `bench/node/wasm.mjs` | the WebAssembly package of `bindings/node`, `zig-out/wasm/fn_dsa.wasm` |
 | `java` | `bench/java` | the JNI binding of `bindings/java` (Gradle composite build) |
 | `kotlin` | `bench/kotlin` | the Kotlin extensions of `bindings/java/falcon-kotlin` |
 | `swift` | `bench/swift/FalconBench` | the package of `bindings/swift` |

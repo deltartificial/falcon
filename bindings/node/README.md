@@ -1,12 +1,12 @@
 # Node and browser bindings (WebAssembly)
 
-ESM package `falcon-wasm`: the library built for `wasm32-freestanding` (single-threaded, simd128),
+ESM package `fn-dsa-wasm`: the library built for `wasm32-freestanding` (single-threaded, simd128),
 a small JavaScript wrapper and its TypeScript declarations. Node 20 or later, and browsers.
 
 ```js
-import { HashId, init, keygen, keygenEncoded, VerifyingKey } from 'falcon-wasm';
+import { HashId, init, keygen, keygenEncoded, VerifyingKey } from 'fn-dsa-wasm';
 
-await init(); // fetches wasm/falcon.wasm next to the module; or init(bytes | URL | WebAssembly.Module)
+await init(); // fetches wasm/fn_dsa.wasm next to the module; or init(bytes | URL | WebAssembly.Module)
 const { signingKey, verifyingKey } = keygen(512); // seed from crypto.getRandomValues, or keygen(512, seed)
 const signature = signingKey.sign('message', { context: 'context' }); // Uint8Array
 verifyingKey.verify(signature, 'message', { context: 'context' }); // true or false
@@ -34,10 +34,10 @@ bad argument. There is no batch verification: the module is single-threaded. The
 with simd128 (about 6% faster signing than without, with the same signatures).
 
 ```sh
-npm run build   # zig build wasm into wasm/falcon.wasm (FALCON_ZIG, FALCON_ZIG_JOBS)
+npm run build   # zig build wasm into wasm/fn_dsa.wasm (FALCON_ZIG, FALCON_ZIG_JOBS)
 npm test        # node:test against vectors/
 npm run bench
-npm pack        # falcon-wasm-<version>.tgz, as releases ship it
+npm pack        # fn-dsa-wasm-<version>.tgz, as releases ship it
 ```
 
 `browser/index.html` runs key generation, signing, verification and the vectors of `vectors/`

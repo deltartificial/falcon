@@ -1,7 +1,7 @@
 //! Batch verification: over items built from the case, `verifyBatch` must give, for any worker
 //! count, the result of verifying each item alone.
 const std = @import("std");
-const falcon = @import("falcon");
+const falcon = @import("fn_dsa");
 const report = @import("report.zig");
 const case = @import("case.zig");
 

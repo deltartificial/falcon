@@ -1,7 +1,7 @@
 # .NET bindings
 
 Namespace `Falcon`, assembly and package `FnDsa` (`Falcon` is taken on NuGet, and `Falcon.dll`
-would shadow the native `falcon.dll` on Windows), C# over the
+would shadow the native `fn_dsa.dll` on Windows), C# over the
 shared library through source-generated P/Invoke (`[LibraryImport]`), `Span<byte>` in and out.
 .NET 10.
 
@@ -30,8 +30,8 @@ returns the encoded keys of `Generate` without decoding them.
 
 ## Library
 
-The runtime loads `FALCON_LIBRARY` when set, else `libfalcon.so`, `libfalcon.dylib` or
-`falcon.dll` from the application directory or the package's `runtimes/<rid>/native/`. The
+The runtime loads `FALCON_LIBRARY` when set, else `libfn_dsa.so`, `libfn_dsa.dylib` or
+`fn_dsa.dll` from the application directory or the package's `runtimes/<rid>/native/`. The
 project copies the library of `FalconNativeDir` (default: the repository's `zig-out/lib`,
 `zig-out/bin` on Windows) next to the assemblies that reference it, and `dotnet pack` puts it in
 `runtimes/$(FalconRid)/native/` (default: the SDK's RID; one RID per pack).

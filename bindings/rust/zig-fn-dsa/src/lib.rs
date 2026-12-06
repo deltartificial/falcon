@@ -6,18 +6,18 @@
 //! of your own with [`SigningKey::decode_into`].
 //!
 //! ```
-//! use falcon::{Falcon512, HashId, KeyPair, SigningKey, VerifyingKey};
+//! use zig_fn_dsa::{Falcon512, HashId, KeyPair, SigningKey, VerifyingKey};
 //!
-//! let seed = [7u8; falcon::SEED_SIZE]; // 32 bytes from a cryptographic RNG
+//! let seed = [7u8; zig_fn_dsa::SEED_SIZE]; // 32 bytes from a cryptographic RNG
 //! let pair = KeyPair::<Falcon512>::generate(&seed);
 //!
 //! let mut signing_key = SigningKey::<Falcon512>::decode(pair.signing_key.as_bytes())?;
-//! let randomness = [9u8; falcon::RANDOMNESS_SIZE]; // 40 fresh random bytes per signature
+//! let randomness = [9u8; zig_fn_dsa::RANDOMNESS_SIZE]; // 40 fresh random bytes per signature
 //! let signature = signing_key.sign(&randomness, b"context", HashId::Raw, b"message")?;
 //!
 //! let verifying_key = VerifyingKey::<Falcon512>::decode(pair.verifying_key.as_bytes())?;
 //! verifying_key.verify(signature.as_bytes(), b"context", HashId::Raw, b"message")?;
-//! # Ok::<(), falcon::Error>(())
+//! # Ok::<(), zig_fn_dsa::Error>(())
 //! ```
 //!
 //! With the `rand_core` feature, [`KeyPair::generate_with_rng`] and
@@ -39,9 +39,9 @@ use core::hash::Hash;
 use core::marker::PhantomData;
 use core::mem::{self, ManuallyDrop};
 use core::ops::DerefMut;
-use falcon_sys as sys;
+use zig_fn_dsa_sys as sys;
 
-pub use falcon_sys;
+pub use zig_fn_dsa_sys;
 
 /// Bytes of key generation seed.
 pub const SEED_SIZE: usize = sys::FALCON_SEED_SIZE;

@@ -1,4 +1,4 @@
-import { init, keygen } from 'falcon-wasm';
+import { init, keygen } from 'fn-dsa-wasm';
 
 await init();
 const { signingKey, verifyingKey } = keygen(512, new Uint8Array(32).fill(42));

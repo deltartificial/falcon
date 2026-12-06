@@ -1,3 +1,3 @@
-module github.com/deltartificial/falcon/bindings/go
+module github.com/deltartificial/zig-fn-dsa/bindings/go
 
 go 1.24

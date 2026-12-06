@@ -2,7 +2,7 @@
 //! either withhold the signature (an error and a zeroed buffer) or release one that verifies under
 //! the expected key.
 const std = @import("std");
-const falcon = @import("falcon");
+const falcon = @import("fn_dsa");
 const report = @import("report.zig");
 const case = @import("case.zig");
 
