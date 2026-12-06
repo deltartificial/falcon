@@ -62,7 +62,8 @@ pub fn makeRoots(logn: u32, g: u32, p: u32, p0i: u32, gm: []u32) void {
 }
 
 pub fn makeInverseRoots(logn: u32, ig: u32, p: u32, p0i: u32, igm: []u32) void {
-    fillRoots(logn, primitiveRoot(logn, ig, p, p0i), mp.montgomeryHalf(p), p, p0i, igm);
+    // Without the halving of each stage: inverseNtt divides by 2^logn once, at the end.
+    fillRoots(logn, primitiveRoot(logn, ig, p, p0i), mp.montgomeryOne(p), p, p0i, igm);
 }
 
 pub fn makeBothRoots(logn: u32, prime: mp.SmallPrime, gm: []u32, igm: []u32) void {
@@ -100,7 +101,7 @@ fn inverseButterfliesLanes(x1: *[mp.lanes]u32, x2: *[mp.lanes]u32, s: Twiddles, 
     const modulus: mp.Lanes = @splat(p);
     const x: mp.Lanes = x1.*;
     const y: mp.Lanes = x2.*;
-    x1.* = mp.halfLanes(mp.addLanes(x, y, modulus), modulus);
+    x1.* = mp.addLanes(x, y, modulus);
     x2.* = s.multiply(mp.subLanes(x, y, modulus), p, p0i);
 }
 
@@ -230,13 +231,30 @@ pub fn inverseNtt(logn: u32, a: []u32, igm: []const u32, p: u32, p0i: u32) void 
             for (a[j0..][0..t], a[j0 + t ..][0..t]) |*x1, *x2| {
                 const x = x1.*;
                 const y = x2.*;
-                x1.* = mp.half(mp.add(x, y, p), p);
+                x1.* = mp.add(x, y, p);
                 x2.* = mp.mmul(mp.sub(x, y, p), s, p, p0i);
             }
             j0 += dt;
         }
         t = dt;
     }
+    scaleByInverseDegree(logn, a[0..n], p, p0i);
+}
+
+/// a / 2^logn modulo p: the halvings of every stage of the inverse NTT at once, the same
+/// residues.
+fn scaleByInverseDegree(logn: u32, a: []u32, p: u32, p0i: u32) void {
+    // R / 2^logn modulo p, so that a Montgomery product by it divides by 2^logn.
+    var factor: u32 = @intCast((@as(u64, 1) << 32) % p);
+    for (0..logn) |_| factor = mp.half(factor, p);
+    var start: usize = 0;
+    if (a.len >= mp.lanes) {
+        const twiddles: Twiddles = .splat(factor, p0i);
+        while (start + mp.lanes <= a.len) : (start += mp.lanes) {
+            a[start..][0..mp.lanes].* = twiddles.multiply(a[start..][0..mp.lanes].*, p, p0i);
+        }
+    }
+    for (a[start..]) |*x| x.* = mp.mmul(x.*, factor, p, p0i);
 }
 
 pub fn setSmall(logn: u32, f: []const i8, p: u32, d: []u32) void {
