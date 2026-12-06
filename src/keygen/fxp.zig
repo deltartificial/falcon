@@ -70,7 +70,58 @@ inline fn notBelow(num: u64, y: u64) u64 {
     return @bitCast((@as(i64, @bitCast(num -% y)) >> 63) + 1);
 }
 
+/// Divisors at or above this make the comparisons of `divideBitwise` differ from unsigned ones.
+const divisor_bound: u64 = 1 << 62;
+const two_pow_32: f64 = 4294967296.0;
+
+/// Whether `divideInRange` gives the result of `divideBitwise` for these absolute values: the
+/// quotient fits in 64 bits and the divisor is small enough for the signed comparisons.
+inline fn inRange(x: u64, y: u64) bool {
+    return y != 0 and y < divisor_bound and x >> fraction_bits < y;
+}
+
+/// x / y for fixed-point values given by their bits, as the reference computes it.
 fn divide(x_signed: u64, y_signed: u64) u64 {
+    const sx = signMask(x_signed);
+    const x = (x_signed ^ sx) -% sx;
+    const sy = signMask(y_signed);
+    const y = (y_signed ^ sy) -% sy;
+    if (!inRange(x, y)) return divideBitwise(x_signed, y_signed);
+    const s = sx ^ sy;
+    return (divideInRange(x, y) ^ s) -% s;
+}
+
+const Digit = struct { value: u64, remainder: u64 };
+
+/// floor(n / y) and n mod y, for a quotient below 2^32, from n_float near n and the low 64 bits
+/// of n: the f64 estimate is within one of the quotient, and the remainder of that estimate,
+/// in [-y, 2y), corrects it.
+inline fn quotientDigit(numerator_low: u64, numerator_float: f64, y: u64, y_float: f64) Digit {
+    const estimate: u64 = @intFromFloat(numerator_float / y_float);
+    const remainder = numerator_low -% estimate *% y;
+    const below = signMask(remainder);
+    const raised_remainder = remainder +% (y & below);
+    const above = notBelow(raised_remainder, y);
+    return .{
+        .value = estimate +% below +% above,
+        .remainder = raised_remainder -% (y & (0 -% above)),
+    };
+}
+
+/// x 2^32 / y rounded half up, for absolute values with inRange(x, y): the high and low 32-bit
+/// halves of the quotient, one `quotientDigit` each. A fixed sequence of operations.
+inline fn divideInRange(x: u64, y: u64) u64 {
+    std.debug.assert(inRange(x, y));
+    const y_float: f64 = @floatFromInt(y);
+    const high = quotientDigit(x, @floatFromInt(x), y, y_float);
+    const low_float = @as(f64, @floatFromInt(high.remainder)) * two_pow_32;
+    const low = quotientDigit(high.remainder << fraction_bits, low_float, y, y_float);
+    std.debug.assert(high.value >> fraction_bits == 0 and low.value >> fraction_bits == 0);
+    return (high.value << fraction_bits | low.value) +% notBelow(low.remainder << 1, y);
+}
+
+/// The reference's bit-by-bit division, for every input.
+fn divideBitwise(x_signed: u64, y_signed: u64) u64 {
     const sx = signMask(x_signed);
     const x = (x_signed ^ sx) -% sx;
     const sy = signMask(y_signed);
@@ -111,6 +162,21 @@ inline fn notBelowLanes(num: Words, y: Words) Words {
 
 /// `divide` on each lane: x / y for fixed-point values given by their bits.
 pub fn divideLanes(x_signed: Words, y_signed: Words) Words {
+    const sx = signMaskLanes(x_signed);
+    const x = (x_signed ^ sx) -% sx;
+    const sy = signMaskLanes(y_signed);
+    const y = (y_signed ^ sy) -% sy;
+    var in_range: u1 = 1;
+    inline for (0..division_lanes) |lane| in_range &= @intFromBool(inRange(x[lane], y[lane]));
+    if (in_range == 0) return divideLanesBitwise(x_signed, y_signed);
+    var quotient: Words = undefined;
+    inline for (0..division_lanes) |lane| quotient[lane] = divideInRange(x[lane], y[lane]);
+    const s = sx ^ sy;
+    return (quotient ^ s) -% s;
+}
+
+/// `divideBitwise` on each lane.
+fn divideLanesBitwise(x_signed: Words, y_signed: Words) Words {
     const zero: Words = @splat(0);
     const sx = signMaskLanes(x_signed);
     const x = (x_signed ^ sx) -% sx;
@@ -192,6 +258,27 @@ test "division on lanes matches the scalar division" {
     const denominators = [_]u64{ 2 << 32, 3 << 32, 0xFFFFFFFFFA1CB848, 5 };
     const lanes = divideLanes(numerators, denominators);
     for (numerators, denominators, 0..) |x, y, lane| try std.testing.expectEqual(divide(x, y), lanes[lane]);
+}
+
+test "division matches the bit-by-bit division on every kind of operand" {
+    var prng = std.Random.DefaultPrng.init(17);
+    const random = prng.random();
+    const edges = [_]u64{ 0, 1, 2, 3, (1 << 31) - 1, 1 << 31, 1 << 32, (1 << 32) + 1, divisor_bound - 1, divisor_bound, 1 << 63, std.math.maxInt(u64) };
+    for (0..200_000) |round_index| {
+        var numerators: Words = undefined;
+        var denominators: Words = undefined;
+        for (0..division_lanes) |lane| {
+            const index = round_index * division_lanes + lane;
+            const x_bits = random.uintLessThan(u32, 65);
+            const y_bits = random.uintLessThan(u32, 65);
+            numerators[lane] = if (index % 11 == 0) edges[random.uintLessThan(usize, edges.len)] else random.int(u64) >> @intCast(@min(x_bits, 63));
+            denominators[lane] = if (index % 13 == 0) edges[random.uintLessThan(usize, edges.len)] else random.int(u64) >> @intCast(@min(y_bits, 63));
+            if (random.boolean()) numerators[lane] = 0 -% numerators[lane];
+            if (random.boolean()) denominators[lane] = 0 -% denominators[lane];
+            try std.testing.expectEqual(divideBitwise(numerators[lane], denominators[lane]), divide(numerators[lane], denominators[lane]));
+        }
+        try std.testing.expectEqual(divideLanesBitwise(numerators, denominators), divideLanes(numerators, denominators));
+    }
 }
 
 test "fixed point division and rounding" {
