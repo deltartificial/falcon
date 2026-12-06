@@ -267,13 +267,26 @@ pub inline fn divRem31(x: u32) DivRem {
     return .{ .quotient = quotient, .remainder = x - 31 * quotient };
 }
 
-inline fn wordSelect(t: u32, target: u32) u32 {
-    return @bitCast(@as(i32, @bitCast((t ^ target) -% 1)) >> 16);
-}
+/// Where a word of a coefficient of `bigToFixed` comes from, for every coefficient.
+const WordSource = struct {
+    kind: enum { zero, sign, stored },
+    offset: usize,
 
-inline fn signBelow(x: i32) u32 {
-    return @bitCast(x >> 31);
-}
+    fn of(index: i32, flen: usize) WordSource {
+        if (index < 0) return .{ .kind = .zero, .offset = 0 };
+        const position: usize = @intCast(index);
+        if (position >= flen) return .{ .kind = .sign, .offset = 0 };
+        return .{ .kind = .stored, .offset = position };
+    }
+
+    inline fn word(self: WordSource, f: []const u32, i: usize, logn: u32, sign_word: u32) u32 {
+        return switch (self.kind) {
+            .zero => 0,
+            .sign => sign_word,
+            .stored => f[i + (self.offset << @intCast(logn))],
+        };
+    }
+};
 
 pub fn bigToFixed(logn: u32, f: []const u32, flen: usize, sc: u32, d: []Fxr) void {
     const n = degree(logn);
@@ -287,28 +300,18 @@ pub fn bigToFixed(logn: u32, f: []const u32, flen: usize, sc: u32, d: []Fxr) voi
     const t = (scl -% 1) >> 5;
     sch -%= t & 1;
     scl |= t & 31;
-    const t0 = (sch -% 1) & 0xFFFF;
-    const t1 = sch & 0xFFFF;
-    const t2 = (sch +% 1) & 0xFFFF;
     const low_shift: u5 = @intCast(scl - 1);
     const mid_shift: u5 = @intCast(32 - scl);
     const high_shift: u5 = @intCast(31 - scl);
-    const ff: i32 = @bitCast(@as(u32, @truncate(flen)) -% sch);
+    // Words sch - 1, sch and sch + 1 of each coefficient: zero below the first word, the sign
+    // word past the last.
+    const first: i32 = @as(i32, @bitCast(sch)) - 1;
+    const sources = [3]WordSource{ .of(first, flen), .of(first + 1, flen), .of(first + 2, flen) };
     for (0..n) |i| {
-        var w0: u32 = 0;
-        var w1: u32 = 0;
-        var w2: u32 = 0;
-        for (0..flen) |j| {
-            const w = f[i + (j << @intCast(logn))];
-            const tj: u32 = @intCast(j);
-            w0 |= w & wordSelect(tj, t0);
-            w1 |= w & wordSelect(tj, t1);
-            w2 |= w & wordSelect(tj, t2);
-        }
         const ws = (0 -% (f[i + ((flen - 1) << @intCast(logn))] >> 30)) >> 1;
-        w0 |= ws & signBelow(ff);
-        w1 |= ws & signBelow(ff -% 1);
-        w2 |= ws & signBelow(ff -% 2);
+        const w0 = sources[0].word(f, i, logn, ws);
+        const w1 = sources[1].word(f, i, logn, ws);
+        var w2 = sources[2].word(f, i, logn, ws);
         w2 |= (w2 & 0x40000000) << 1;
         const xl = (w0 >> low_shift) | (w1 << mid_shift);
         const xh = (w1 >> @intCast(scl)) | (w2 << high_shift);
