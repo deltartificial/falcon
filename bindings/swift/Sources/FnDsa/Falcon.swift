@@ -91,11 +91,35 @@ func check(_ status: Int32) throws {
 
 func randomBytes(_ count: Int) -> [UInt8] {
     var generator = SystemRandomNumberGenerator()
-    return (0..<count).map { _ in UInt8.random(in: .min ... .max, using: &generator) }
+    var bytes = [UInt8](repeating: 0, count: count)
+    bytes.withUnsafeMutableBytes { buffer in
+        var offset = 0
+        while offset < count {
+            let word = generator.next()
+            let length = min(MemoryLayout<UInt64>.size, count - offset)
+            withUnsafeBytes(of: word) { buffer[offset..<offset + length].copyBytes(from: $0.prefix(length)) }
+            offset += length
+        }
+    }
+    return bytes
 }
 
 func wipe(_ bytes: inout [UInt8]) {
-    bytes.withUnsafeMutableBufferPointer { $0.update(repeating: 0) }
+    bytes.withUnsafeMutableBytes { buffer in
+        guard let base = buffer.baseAddress else { return }
+        #if canImport(Darwin)
+        _ = memset_s(base, buffer.count, 0, buffer.count)
+        #else
+        explicit_bzero(base, buffer.count)
+        #endif
+    }
+}
+
+/// A copy with a buffer of its own, which `wipe` clears in place.
+func ownedCopy(_ bytes: [UInt8]) -> [UInt8] {
+    [UInt8](unsafeUninitializedCapacity: bytes.count) { buffer, count in
+        count = buffer.initialize(fromContentsOf: bytes)
+    }
 }
 
 func allocateStorage(_ size: Int32) -> UnsafeMutableRawPointer {
@@ -138,8 +162,10 @@ public final class VerifyingKey: Hashable, @unchecked Sendable {
     /// True when the signature is valid; throws for a bad argument (context over 255 bytes,
     /// unknown hash id, external μ not 64 bytes).
     public func verify(_ signature: Signature, message: [UInt8], context: [UInt8] = [], hashID: HashID = .raw) throws -> Bool {
-        let status = falcon_verify_decoded(storage, signature.bytes, signature.bytes.count, context, context.count,
-                                           hashID.rawValue, message, message.count)
+        let status = withExtendedLifetime(self) {
+            falcon_verify_decoded(storage, signature.bytes, signature.bytes.count, context, context.count,
+                                  hashID.rawValue, message, message.count)
+        }
         if status == FALCON_ERROR_INVALID_SIGNATURE {
             return false
         }
@@ -172,7 +198,7 @@ public final class SigningKey: @unchecked Sendable {
         }
         self.degree = degree
         self.storage = storage
-        self.encoded = encoded
+        self.encoded = ownedCopy(encoded)
         lock = Lock()
     }
 
@@ -195,7 +221,9 @@ public final class SigningKey: @unchecked Sendable {
     public static func generateEncoded(degree: Degree = .falcon512, seed: [UInt8]? = nil) throws
         -> (signingKey: [UInt8], verifyingKey: [UInt8])
     {
-        let seed = seed ?? randomBytes(seedSize)
+        let generated = seed == nil
+        var seed = seed ?? randomBytes(seedSize)
+        defer { if generated { wipe(&seed) } }
         guard seed.count == seedSize else { throw FalconError.invalidArgument }
         let signingKeySize = degree.signingKeySize, verifyingKeySize = degree.verifyingKeySize
         var signingKey = [UInt8](repeating: 0, count: signingKeySize)
@@ -213,41 +241,47 @@ public final class SigningKey: @unchecked Sendable {
 
     /// The encoded key.
     public var bytes: [UInt8] {
-        lock.lock()
-        defer { lock.unlock() }
-        return encoded
+        withLock { ownedCopy(encoded) }
     }
 
     /// The public half of the key.
     public func verifyingKey() throws -> VerifyingKey {
         let size = degree.verifyingKeySize
         var verifyingKey = [UInt8](repeating: 0, count: size)
-        lock.lock()
-        defer { lock.unlock() }
-        try check(falcon_signing_key_to_verifying_key(storage, &verifyingKey, size))
+        try withLock { try check(falcon_signing_key_to_verifying_key(storage, &verifyingKey, size)) }
         return try VerifyingKey(verifyingKey)
     }
 
     /// Signs the message (raw, pre-hashed or external μ, as `hashID` says) under the context with 40
     /// bytes of fresh randomness (`SystemRandomNumberGenerator` when nil).
     public func sign(_ message: [UInt8], context: [UInt8] = [], hashID: HashID = .raw, randomness: [UInt8]? = nil) throws -> Signature {
-        let randomness = randomness ?? randomBytes(randomnessSize)
+        let generated = randomness == nil
+        var randomness = randomness ?? randomBytes(randomnessSize)
+        defer { if generated { wipe(&randomness) } }
         guard randomness.count == randomnessSize else { throw FalconError.invalidArgument }
         let size = degree.signatureSize
         var signature = [UInt8](repeating: 0, count: size)
-        lock.lock()
-        defer { lock.unlock() }
-        try check(falcon_sign(storage, randomness, context, context.count, hashID.rawValue, message, message.count,
-                              &signature, size))
+        try withLock {
+            try check(falcon_sign(storage, randomness, context, context.count, hashID.rawValue, message, message.count,
+                                  &signature, size))
+        }
         return Signature(signature)
     }
 
     /// Wipes the key; signing afterwards throws `FalconError.notDecoded`.
     public func clear() {
-        lock.lock()
-        defer { lock.unlock() }
-        _ = falcon_signing_key_clear(storage, Int(FALCON_DECODED_SIGNING_KEY_SIZE))
-        wipe(&encoded)
+        withLock {
+            _ = falcon_signing_key_clear(storage, Int(FALCON_DECODED_SIGNING_KEY_SIZE))
+            wipe(&encoded)
+        }
+    }
+
+    private func withLock<Result>(_ body: () throws -> Result) rethrows -> Result {
+        try withExtendedLifetime(self) {
+            lock.lock()
+            defer { lock.unlock() }
+            return try body()
+        }
     }
 }
 
@@ -317,8 +351,8 @@ public final class Batch: @unchecked Sendable {
     public func verify(workers: Int = 0) -> [Bool] {
         guard count > 0 else { return [] }
         var results = [UInt8](repeating: 0, count: count)
-        let status = withExtendedLifetime(keys) {
-            falcon_verify_batch(table, count, &results, UInt32(max(workers, 0)))
+        let status = withExtendedLifetime(self) {
+            falcon_verify_batch(table, count, &results, UInt32(clamping: workers))
         }
         precondition(status == FALCON_OK)
         return results.map { $0 == 1 }

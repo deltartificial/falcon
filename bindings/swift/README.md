@@ -1,6 +1,6 @@
 # Swift bindings
 
-SwiftPM package `Falcon` over the C ABI, linking `libfn_dsa.a` statically through the `CFalcon`
+SwiftPM package `FnDsa` over the C ABI, linking `libfn_dsa.a` statically through the `CFalcon`
 system library target. Swift 6, macOS 13 or later, iOS 14 or later (through the XCFramework) and
 Linux; no Foundation in the library.
 
@@ -40,7 +40,7 @@ swift run -c release falcon-bench
 ```
 
 ```swift
-.package(path: "../falcon/bindings/swift") // after build-native in the clone
+.package(path: "../zig-fn-dsa/bindings/swift") // after build-native in the clone
 ```
 
 Releases ship `falcon-swift-<version>.xcframework.zip`: `CFalcon.xcframework`, the static library

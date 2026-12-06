@@ -14,6 +14,7 @@ final class Native {
     static final int DECODED_VERIFYING_KEY_SIZE = 4096;
     static final int KEYGEN_SCRATCH_SIZE = 49152;
     private static final int STORAGE_ALIGNMENT = 8;
+    static final int STORAGE_SIZE_MAX = Integer.MAX_VALUE - STORAGE_ALIGNMENT;
 
     static {
         load();

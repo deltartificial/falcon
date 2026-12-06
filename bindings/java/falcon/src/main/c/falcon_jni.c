@@ -1,106 +1,142 @@
 /* JNI shim of falcon.Native over the C ABI: every function returns a FALCON_ status. Storage is a
- * direct ByteBuffer; byte arrays are read in place between Get and ReleasePrimitiveArrayCritical,
- * with no other JNI call in between. */
+ * direct ByteBuffer. Key generation, signing and key decoding copy their arrays into native
+ * buffers, wiping the secret ones, so that no array is pinned across a long native call;
+ * verification reads its arrays in place between Get and ReleasePrimitiveArrayCritical, with no
+ * other JNI call in between. */
 #include <jni.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "fn_dsa.h"
 
-#define STORAGE(buffer) (*env)->GetDirectBufferAddress(env, (buffer))
-#define STORAGE_LEN(buffer) ((size_t)(*env)->GetDirectBufferCapacity(env, (buffer)))
 #define LENGTH(array) ((size_t)(*env)->GetArrayLength(env, (array)))
+#define READ(array, length, bytes) (*env)->GetByteArrayRegion(env, (array), 0, (jsize)(length), (jbyte *)(bytes))
+#define WRITE(array, length, bytes) \
+    (*env)->SetByteArrayRegion(env, (array), 0, (jsize)(length), (const jbyte *)(bytes))
 #define PIN(array) ((uint8_t *)(*env)->GetPrimitiveArrayCritical(env, (array), NULL))
-#define UNPIN(array, pointer, mode) (*env)->ReleasePrimitiveArrayCritical(env, (array), (pointer), (mode))
+#define UNPIN(array, pointer) \
+    if ((pointer) != NULL) (*env)->ReleasePrimitiveArrayCritical(env, (array), (pointer), JNI_ABORT)
+
+static void *(*const volatile wipe_bytes)(void *, int, size_t) = memset;
+
+static void wipe(void *bytes, size_t length) {
+    wipe_bytes(bytes, 0, length);
+}
+
+static void *storage(JNIEnv *env, jobject buffer) {
+    return buffer == NULL ? NULL : (*env)->GetDirectBufferAddress(env, buffer);
+}
+
+static size_t storage_length(JNIEnv *env, jobject buffer) {
+    jlong capacity = buffer == NULL ? -1 : (*env)->GetDirectBufferCapacity(env, buffer);
+    return capacity < 0 ? 0 : (size_t)capacity;
+}
 
 JNIEXPORT jint JNICALL Java_falcon_Native_keygen(JNIEnv *env, jclass class, jint logn, jbyteArray seed,
                                                  jbyteArray signing_key, jbyteArray verifying_key,
                                                  jobject scratch) {
     (void)class;
     size_t signing_key_len = LENGTH(signing_key), verifying_key_len = LENGTH(verifying_key);
-    void *scratch_pointer = STORAGE(scratch);
-    size_t scratch_len = STORAGE_LEN(scratch);
-    uint8_t *seed_bytes = PIN(seed);
-    uint8_t *signing_key_bytes = PIN(signing_key);
-    uint8_t *verifying_key_bytes = PIN(verifying_key);
-    int status = falcon_keygen((uint32_t)logn, seed_bytes, signing_key_bytes, signing_key_len,
-                               verifying_key_bytes, verifying_key_len, scratch_pointer, scratch_len);
-    UNPIN(verifying_key, verifying_key_bytes, 0);
-    UNPIN(signing_key, signing_key_bytes, 0);
-    UNPIN(seed, seed_bytes, JNI_ABORT);
+    if (LENGTH(seed) != FALCON_SEED_SIZE) return FALCON_ERROR_INVALID_ARGUMENT;
+    if (signing_key_len > FALCON1024_SIGNING_KEY_SIZE || verifying_key_len > FALCON1024_VERIFYING_KEY_SIZE) {
+        return FALCON_ERROR_BUFFER_LENGTH;
+    }
+    uint8_t seed_bytes[FALCON_SEED_SIZE];
+    uint8_t signing_key_bytes[FALCON1024_SIGNING_KEY_SIZE];
+    uint8_t verifying_key_bytes[FALCON1024_VERIFYING_KEY_SIZE];
+    READ(seed, FALCON_SEED_SIZE, seed_bytes);
+    int status = falcon_keygen((uint32_t)logn, seed_bytes, signing_key_bytes, signing_key_len, verifying_key_bytes,
+                               verifying_key_len, storage(env, scratch), storage_length(env, scratch));
+    if (status == FALCON_OK) {
+        WRITE(signing_key, signing_key_len, signing_key_bytes);
+        WRITE(verifying_key, verifying_key_len, verifying_key_bytes);
+    }
+    wipe(seed_bytes, sizeof seed_bytes);
+    wipe(signing_key_bytes, sizeof signing_key_bytes);
     return status;
 }
 
-JNIEXPORT jint JNICALL Java_falcon_Native_signingKeyDecode(JNIEnv *env, jclass class, jobject storage,
+JNIEXPORT jint JNICALL Java_falcon_Native_signingKeyDecode(JNIEnv *env, jclass class, jobject storage_buffer,
                                                            jbyteArray encoded) {
     (void)class;
-    void *storage_pointer = STORAGE(storage);
-    size_t storage_len = STORAGE_LEN(storage), encoded_len = LENGTH(encoded);
-    uint8_t *encoded_bytes = PIN(encoded);
-    int status = falcon_signing_key_decode(storage_pointer, storage_len, encoded_bytes, encoded_len);
-    UNPIN(encoded, encoded_bytes, JNI_ABORT);
+    size_t encoded_len = LENGTH(encoded);
+    if (encoded_len > FALCON1024_SIGNING_KEY_SIZE) return FALCON_ERROR_INVALID_SIGNING_KEY;
+    uint8_t encoded_bytes[FALCON1024_SIGNING_KEY_SIZE];
+    READ(encoded, encoded_len, encoded_bytes);
+    int status = falcon_signing_key_decode(storage(env, storage_buffer), storage_length(env, storage_buffer),
+                                           encoded_bytes, encoded_len);
+    wipe(encoded_bytes, sizeof encoded_bytes);
     return status;
 }
 
-JNIEXPORT jint JNICALL Java_falcon_Native_signingKeyClear(JNIEnv *env, jclass class, jobject storage) {
+JNIEXPORT jint JNICALL Java_falcon_Native_signingKeyClear(JNIEnv *env, jclass class, jobject storage_buffer) {
     (void)class;
-    return falcon_signing_key_clear(STORAGE(storage), STORAGE_LEN(storage));
+    return falcon_signing_key_clear(storage(env, storage_buffer), storage_length(env, storage_buffer));
 }
 
-JNIEXPORT jint JNICALL Java_falcon_Native_signingKeyToVerifyingKey(JNIEnv *env, jclass class, jobject storage,
+JNIEXPORT jint JNICALL Java_falcon_Native_signingKeyToVerifyingKey(JNIEnv *env, jclass class,
+                                                                   jobject storage_buffer,
                                                                    jbyteArray verifying_key) {
     (void)class;
-    void *storage_pointer = STORAGE(storage);
     size_t verifying_key_len = LENGTH(verifying_key);
-    uint8_t *verifying_key_bytes = PIN(verifying_key);
-    int status = falcon_signing_key_to_verifying_key(storage_pointer, verifying_key_bytes, verifying_key_len);
-    UNPIN(verifying_key, verifying_key_bytes, 0);
+    if (verifying_key_len > FALCON1024_VERIFYING_KEY_SIZE) return FALCON_ERROR_BUFFER_LENGTH;
+    uint8_t verifying_key_bytes[FALCON1024_VERIFYING_KEY_SIZE];
+    int status =
+        falcon_signing_key_to_verifying_key(storage(env, storage_buffer), verifying_key_bytes, verifying_key_len);
+    if (status == FALCON_OK) WRITE(verifying_key, verifying_key_len, verifying_key_bytes);
     return status;
 }
 
-JNIEXPORT jint JNICALL Java_falcon_Native_sign(JNIEnv *env, jclass class, jobject storage, jbyteArray randomness,
-                                               jbyteArray context, jint hash_id, jbyteArray message,
-                                               jbyteArray signature) {
+JNIEXPORT jint JNICALL Java_falcon_Native_sign(JNIEnv *env, jclass class, jobject storage_buffer,
+                                               jbyteArray randomness, jbyteArray context, jint hash_id,
+                                               jbyteArray message, jbyteArray signature) {
     (void)class;
-    void *storage_pointer = STORAGE(storage);
     size_t context_len = LENGTH(context), message_len = LENGTH(message), signature_len = LENGTH(signature);
-    uint8_t *randomness_bytes = PIN(randomness);
-    uint8_t *context_bytes = PIN(context);
-    uint8_t *message_bytes = PIN(message);
-    uint8_t *signature_bytes = PIN(signature);
-    int status = falcon_sign(storage_pointer, randomness_bytes, context_bytes, context_len, (uint32_t)hash_id,
-                             message_bytes, message_len, signature_bytes, signature_len);
-    UNPIN(signature, signature_bytes, 0);
-    UNPIN(message, message_bytes, JNI_ABORT);
-    UNPIN(context, context_bytes, JNI_ABORT);
-    UNPIN(randomness, randomness_bytes, JNI_ABORT);
+    if (LENGTH(randomness) != FALCON_RANDOMNESS_SIZE) return FALCON_ERROR_INVALID_ARGUMENT;
+    if (signature_len > FALCON1024_SIGNATURE_SIZE) return FALCON_ERROR_BUFFER_LENGTH;
+    uint8_t *input = malloc(context_len + message_len + 1);
+    if (input == NULL) return FALCON_ERROR_INVALID_ARGUMENT;
+    uint8_t randomness_bytes[FALCON_RANDOMNESS_SIZE];
+    uint8_t signature_bytes[FALCON1024_SIGNATURE_SIZE];
+    READ(randomness, FALCON_RANDOMNESS_SIZE, randomness_bytes);
+    READ(context, context_len, input);
+    READ(message, message_len, input + context_len);
+    int status = falcon_sign(storage(env, storage_buffer), randomness_bytes, input, context_len, (uint32_t)hash_id,
+                             input + context_len, message_len, signature_bytes, signature_len);
+    if (status == FALCON_OK) WRITE(signature, signature_len, signature_bytes);
+    wipe(randomness_bytes, sizeof randomness_bytes);
+    free(input);
     return status;
 }
 
-JNIEXPORT jint JNICALL Java_falcon_Native_verifyingKeyDecode(JNIEnv *env, jclass class, jobject storage,
+JNIEXPORT jint JNICALL Java_falcon_Native_verifyingKeyDecode(JNIEnv *env, jclass class, jobject storage_buffer,
                                                              jbyteArray encoded) {
     (void)class;
-    void *storage_pointer = STORAGE(storage);
-    size_t storage_len = STORAGE_LEN(storage), encoded_len = LENGTH(encoded);
-    uint8_t *encoded_bytes = PIN(encoded);
-    int status = falcon_verifying_key_decode(storage_pointer, storage_len, encoded_bytes, encoded_len);
-    UNPIN(encoded, encoded_bytes, JNI_ABORT);
-    return status;
+    size_t encoded_len = LENGTH(encoded);
+    if (encoded_len > FALCON1024_VERIFYING_KEY_SIZE) return FALCON_ERROR_INVALID_VERIFYING_KEY;
+    uint8_t encoded_bytes[FALCON1024_VERIFYING_KEY_SIZE];
+    READ(encoded, encoded_len, encoded_bytes);
+    return falcon_verifying_key_decode(storage(env, storage_buffer), storage_length(env, storage_buffer),
+                                       encoded_bytes, encoded_len);
 }
 
-JNIEXPORT jint JNICALL Java_falcon_Native_verifyDecoded(JNIEnv *env, jclass class, jobject storage,
+JNIEXPORT jint JNICALL Java_falcon_Native_verifyDecoded(JNIEnv *env, jclass class, jobject storage_buffer,
                                                         jbyteArray signature, jbyteArray context, jint hash_id,
                                                         jbyteArray message) {
     (void)class;
-    const void *storage_pointer = STORAGE(storage);
+    const void *storage_pointer = storage(env, storage_buffer);
     size_t signature_len = LENGTH(signature), context_len = LENGTH(context), message_len = LENGTH(message);
     uint8_t *signature_bytes = PIN(signature);
-    uint8_t *context_bytes = PIN(context);
-    uint8_t *message_bytes = PIN(message);
-    int status = falcon_verify_decoded(storage_pointer, signature_bytes, signature_len, context_bytes, context_len,
+    uint8_t *context_bytes = signature_bytes == NULL ? NULL : PIN(context);
+    uint8_t *message_bytes = context_bytes == NULL ? NULL : PIN(message);
+    int status = FALCON_ERROR_INVALID_ARGUMENT;
+    if (message_bytes != NULL) {
+        status = falcon_verify_decoded(storage_pointer, signature_bytes, signature_len, context_bytes, context_len,
                                        (uint32_t)hash_id, message_bytes, message_len);
-    UNPIN(message, message_bytes, JNI_ABORT);
-    UNPIN(context, context_bytes, JNI_ABORT);
-    UNPIN(signature, signature_bytes, JNI_ABORT);
+    }
+    UNPIN(message, message_bytes);
+    UNPIN(context, context_bytes);
+    UNPIN(signature, signature_bytes);
     return status;
 }
 
@@ -118,8 +154,8 @@ JNIEXPORT jint JNICALL Java_falcon_Native_batchTable(JNIEnv *env, jclass class, 
     (void)class;
     size_t count = LENGTH(keys);
     if (count == 0) return FALCON_OK;
-    falcon_batch_item *items = STORAGE(table);
-    if (items == NULL || STORAGE_LEN(table) < count * sizeof *items) return FALCON_ERROR_BUFFER_LENGTH;
+    falcon_batch_item *items = storage(env, table);
+    if (items == NULL || storage_length(env, table) / sizeof *items < count) return FALCON_ERROR_BUFFER_LENGTH;
     jint *offsets = malloc(count * 6 * sizeof *offsets);
     jint *hashes = malloc(count * sizeof *hashes);
     if (offsets == NULL || hashes == NULL) {
@@ -129,12 +165,12 @@ JNIEXPORT jint JNICALL Java_falcon_Native_batchTable(JNIEnv *env, jclass class, 
     }
     (*env)->GetIntArrayRegion(env, layout, 0, (jsize)(count * 6), offsets);
     (*env)->GetIntArrayRegion(env, hash_ids, 0, (jsize)count, hashes);
-    const uint8_t *bytes = STORAGE(data);
+    const uint8_t *bytes = storage(env, data);
     for (size_t i = 0; i < count; i += 1) {
         jobject key = (*env)->GetObjectArrayElement(env, keys, (jsize)i);
         const jint *item = offsets + 6 * i;
         falcon_batch_item entry = {0};
-        entry.decoded_verifying_key = STORAGE(key);
+        entry.decoded_verifying_key = storage(env, key);
         (*env)->DeleteLocalRef(env, key);
         entry.signature = bytes + item[0];
         entry.signature_len = (size_t)item[1];
@@ -155,15 +191,16 @@ JNIEXPORT jint JNICALL Java_falcon_Native_verifyBatchTable(JNIEnv *env, jclass c
                                                            jbyteArray results, jint workers) {
     (void)class;
     if (count <= 0) return FALCON_OK;
-    const falcon_batch_item *items = STORAGE(table);
-    if (items == NULL || STORAGE_LEN(table) < (size_t)count * sizeof *items || LENGTH(results) < (size_t)count) {
+    const falcon_batch_item *items = storage(env, table);
+    if (items == NULL || storage_length(env, table) / sizeof *items < (size_t)count ||
+        LENGTH(results) < (size_t)count) {
         return FALCON_ERROR_BUFFER_LENGTH;
     }
     /* Not a critical region: the call blocks for the whole batch. */
     uint8_t *flags = malloc((size_t)count);
     if (flags == NULL) return FALCON_ERROR_INVALID_ARGUMENT;
     int status = falcon_verify_batch(items, (size_t)count, flags, (unsigned)workers);
-    (*env)->SetByteArrayRegion(env, results, 0, count, (const jbyte *)flags);
+    if (status == FALCON_OK) WRITE(results, count, flags);
     free(flags);
     return status;
 }

@@ -18,7 +18,7 @@ public final class KeyPair {
     /** A key pair from a fresh seed of {@link SecureRandom}. */
     public static KeyPair generate(Degree degree) {
         byte[] seed = new byte[SEED_SIZE];
-        new SecureRandom().nextBytes(seed);
+        SigningKey.RANDOM.nextBytes(seed);
         try {
             return generate(degree, seed);
         } finally {

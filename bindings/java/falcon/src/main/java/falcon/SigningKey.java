@@ -15,7 +15,7 @@ public final class SigningKey implements AutoCloseable {
     public static final int CONTEXT_SIZE_MAX = 255;
 
     private static final Cleaner CLEANER = Cleaner.create();
-    private static final SecureRandom RANDOM = new SecureRandom();
+    static final SecureRandom RANDOM = new SecureRandom();
     private static final byte[] EMPTY = new byte[0];
 
     private final Degree degree;
@@ -41,7 +41,7 @@ public final class SigningKey implements AutoCloseable {
     }
 
     /** A copy of the encoded key. */
-    public byte[] toBytes() {
+    public synchronized byte[] toBytes() {
         return encoded.clone();
     }
 
@@ -60,7 +60,11 @@ public final class SigningKey implements AutoCloseable {
     public Signature sign(byte[] message, byte[] context, HashId hashId) {
         byte[] randomness = new byte[RANDOMNESS_SIZE];
         RANDOM.nextBytes(randomness);
-        return sign(message, context, hashId, randomness);
+        try {
+            return sign(message, context, hashId, randomness);
+        } finally {
+            Arrays.fill(randomness, (byte) 0);
+        }
     }
 
     /** Signs with 40 bytes of randomness, which must be fresh for each signature. */
@@ -76,7 +80,7 @@ public final class SigningKey implements AutoCloseable {
             status = Native.sign(decoded, randomness, context, hashId.code(), message, signature);
         }
         Native.check(status);
-        return new Signature(signature);
+        return Signature.owning(signature);
     }
 
     /** Wipes the key; signing afterwards throws {@link Status#NOT_DECODED}. */
