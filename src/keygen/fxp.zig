@@ -34,6 +34,23 @@ pub const Fxr = struct {
     }
 
     pub inline fn mul(self: Fxr, other: Fxr) Fxr {
+        if (comptime @import("builtin").cpu.arch == .aarch64) {
+            // In general registers: auto-vectorized, the product moves every operand to and from
+            // the vector registers.
+            var low: u64 = undefined;
+            return .{ .bits = asm ("mul %[low], %[x], %[y]\n" ++
+                    "smulh %[out], %[x], %[y]\n" ++
+                    "extr %[out], %[out], %[low], #32"
+                : [out] "=&r" (-> u64),
+                  [low] "=&r" (low),
+                : [x] "r" (self.bits),
+                  [y] "r" (other.bits),
+            ) };
+        }
+        return mulPortable(self, other);
+    }
+
+    pub inline fn mulPortable(self: Fxr, other: Fxr) Fxr {
         const x: i128 = @as(i64, @bitCast(self.bits));
         const y: i128 = @as(i64, @bitCast(other.bits));
         return .{ .bits = @truncate(@as(u128, @bitCast(x * y)) >> fraction_bits) };
@@ -287,4 +304,18 @@ test "fixed point division and rounding" {
     try std.testing.expectEqual(@as(i32, 4), seven.div(two).round());
     try std.testing.expectEqual(@as(i32, -3), seven.neg().div(two).add(Fxr.fromScaled32(1)).round());
     try std.testing.expectEqual(@as(i32, 14), seven.mul(two).round());
+}
+
+test "the fixed point product matches the portable one" {
+    var prng = std.Random.DefaultPrng.init(0xf1);
+    const random = prng.random();
+    const edges = [_]u64{ 0, 1, 0xFFFFFFFF, 0x100000000, 0x7FFFFFFFFFFFFFFF, 0x8000000000000000, 0xFFFFFFFFFFFFFFFF };
+    for (edges) |x| for (edges) |y| {
+        try std.testing.expectEqual(Fxr.mulPortable(.{ .bits = x }, .{ .bits = y }).bits, Fxr.mul(.{ .bits = x }, .{ .bits = y }).bits);
+    };
+    for (0..100_000) |_| {
+        const x = Fxr{ .bits = random.int(u64) };
+        const y = Fxr{ .bits = random.int(u64) };
+        try std.testing.expectEqual(x.mulPortable(y).bits, x.mul(y).bits);
+    }
 }
