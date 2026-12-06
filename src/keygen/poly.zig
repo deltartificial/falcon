@@ -414,9 +414,19 @@ fn convolutionOfDegree(comptime n: usize, big_f: []u32, big_len: usize, f: []con
         inline for (0..n) |t| {
             const z = sum[t] + carry[t];
             target[t] = @as(u32, @truncate(@as(u64, @bitCast(z)))) & word_mask;
-            carry[t] = z >> word_bits;
+            carry[t] = inGeneralRegister(n, z >> word_bits);
         }
     }
+}
+
+/// x, kept out of vector registers for a few lanes: a chain of vector adds and shifts has
+/// twice the latency of the same chain in general registers.
+inline fn inGeneralRegister(comptime lanes: usize, x: i64) i64 {
+    if (comptime lanes > 4 or @import("builtin").cpu.arch != .aarch64) return x;
+    return asm (""
+        : [r] "=r" (-> i64),
+        : [x] "0" (x),
+    );
 }
 
 pub fn subScaledNtt(logn: u32, big_f: []u32, big_len: usize, f: []const u32, flen: usize, k: []const u32, sc: u32, tmp: []u32) void {

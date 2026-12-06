@@ -9,11 +9,11 @@ Keys and signatures are byte-identical to the reference vectors; every signature
 
 | Apple M1 Max (64 GB), ReleaseFast | Key pair | Sign   | Verify |
 | --------------------------------- | -------- | ------ | ------ |
-| Falcon-512                        | 0.64 ms  | 105 µs | 4.5 µs |
-| Falcon-1024                       | 2.7 ms   | 210 µs | 8.7 µs |
+| Falcon-512                        | 0.63 ms  | 95 µs  | 4.4 µs |
+| Falcon-1024                       | 2.6 ms   | 194 µs | 8.6 µs |
 
 `zig build bench -Doptimize=ReleaseFast`, one thread. `ExpandedSigningKey` keeps the LDL tree of
-the key (about 90 kB more) and signs in 98 µs (Falcon-512) and 198 µs (Falcon-1024), with the
+the key (about 90 kB more) and signs in 89 µs (Falcon-512) and 179 µs (Falcon-1024), with the
 same signatures.
 
 The same keys and signatures, byte for byte, on x86_64 and arm64, Linux, macOS and Windows, with
