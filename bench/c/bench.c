@@ -1,4 +1,4 @@
-/* The C harness of docs/BENCH.md: the C ABI of zig-out/lib/libfndsa.a. */
+/* The C harness of docs/BENCH.md: the C ABI of zig-out/lib/libfn_dsa.a. */
 #define _POSIX_C_SOURCE 200809L
 #include <stdint.h>
 #include <stdio.h>

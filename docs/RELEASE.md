@@ -65,14 +65,14 @@ Archives written by `scripts/package` are reproducible (sorted, owner 0, the las
 
 | File | Contents |
 | --- | --- |
-| `falcon-<v>-<target>.tar.gz`, `.zip` for Windows | `include/fn_dsa.h`, `docs/ABI.md` and the libraries: `lib/libfndsa.a` and `lib/libfndsa.so` or `lib/libfndsa.dylib`; on Windows `lib/fndsa_static.lib`, `bin/fndsa.dll`, its import library `lib/fndsa.lib` and `bin/falcon.pdb` |
-| `fn-dsa-wasm-<v>.tgz` | npm package `fn-dsa-wasm`: `falcon.js`, `falcon.d.ts`, `wasm/fndsa.wasm` |
+| `falcon-<v>-<target>.tar.gz`, `.zip` for Windows | `include/fn_dsa.h`, `docs/ABI.md` and the libraries: `lib/libfn_dsa.a` and `lib/libfn_dsa.so` or `lib/libfn_dsa.dylib`; on Windows `lib/fn_dsa_static.lib`, `bin/fn_dsa.dll`, its import library `lib/fn_dsa.lib` and `bin/falcon.pdb` |
+| `fn-dsa-wasm-<v>.tgz` | npm package `fn-dsa-wasm`: `falcon.js`, `falcon.d.ts`, `wasm/fn_dsa.wasm` |
 | `fndsa-<v>-py3-none-<platform>.whl` | Python wheels with the shared library: `manylinux_2_17_{x86_64,aarch64}`, `macosx_11_0_{x86_64,arm64}`, `win_amd64` |
 | `fn-dsa-java-<v>.jar`, `falcon-kotlin-<v>.jar` | `falcon_jni` for linux-x86_64, linux-aarch64, macos-x86_64, macos-aarch64, windows-x86_64; the Kotlin extensions |
 | `FnDsa.<v>.nupkg` | `runtimes/{linux-x64,linux-arm64,osx-x64,osx-arm64,win-x64}/native/` |
 | `fndsa-<v>-<platform>.gem` | platform gems with the shared library: `x86_64-linux-gnu`, `aarch64-linux-gnu`, `x86_64-darwin`, `arm64-darwin`, `x64-mingw-ucrt` |
 | `zig-fn-dsa-sys-<v>.crate`, `falcon-<v>.crate` | `cargo package`; `zig-fn-dsa-sys` carries the Zig sources in `zig/` and builds them with Zig |
-| `falcon-swift-<v>.xcframework.zip` | `CFalcon.xcframework`: `libfndsa.a`, `fn_dsa.h` and a module map in `macos-arm64_x86_64` (macOS 11.0), `ios-arm64` and `ios-arm64_x86_64-simulator` (iOS 14.0) |
+| `falcon-swift-<v>.xcframework.zip` | `CFalcon.xcframework`: `libfn_dsa.a`, `fn_dsa.h` and a module map in `macos-arm64_x86_64` (macOS 11.0), `ios-arm64` and `ios-arm64_x86_64-simulator` (iOS 14.0) |
 | `falcon-solidity-<v>.tar.gz` | `src/` of `solidity/` and its README |
 | `SHA256SUMS` | the SHA-256 of every file above |
 

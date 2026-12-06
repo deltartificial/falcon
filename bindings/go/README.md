@@ -1,6 +1,6 @@
 # Go bindings
 
-Package `fndsa` (cgo) over the C ABI, linking `libfndsa.a` statically.
+Package `fndsa` (cgo) over the C ABI, linking `libfn_dsa.a` statically.
 
 ```go
 import fndsa "github.com/deltartificial/zig-fn-dsa/bindings/go"
@@ -29,7 +29,7 @@ values, one per status code. Batch verification needs no copy: the inputs are pi
 
 Inside this repository, `go generate` runs `zig build -Doptimize=ReleaseFast` at the root
 (`zigbuild.go`; `FALCON_ZIG`: the zig binary, `FALCON_ZIG_JOBS`: zig's `-j`), and the package links
-`zig-out/lib/libfndsa.a` with `include/fn_dsa.h`. From a clone, `replace` the module with its
+`zig-out/lib/libfn_dsa.a` with `include/fn_dsa.h`. From a clone, `replace` the module with its
 `bindings/go` after `go generate`:
 
 ```sh
@@ -41,11 +41,11 @@ go test -bench . -run '^$'
 
 Elsewhere (the module cache holds no Zig sources; releases tag the module `bindings/go/vX.Y.Z`),
 build the library or take the release's `falcon-<version>-<target>.tar.gz`, and use the
-`falcon_external` tag, which links `-lfndsa` from the cgo flags:
+`falcon_external` tag, which links `-lfn_dsa` from the cgo flags:
 
 ```sh
 zig build -Doptimize=ReleaseFast -Dcpu=baseline --prefix /opt/falcon
-rm /opt/falcon/lib/libfndsa.so /opt/falcon/lib/libfndsa.dylib 2>/dev/null # link statically
+rm /opt/falcon/lib/libfn_dsa.so /opt/falcon/lib/libfn_dsa.dylib 2>/dev/null # link statically
 CGO_CFLAGS=-I/opt/falcon/include CGO_LDFLAGS=-L/opt/falcon/lib go build -tags falcon_external
 ```
 

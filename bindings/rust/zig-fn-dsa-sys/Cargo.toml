@@ -7,7 +7,7 @@ rust-version.workspace = true
 repository.workspace = true
 license.workspace = true
 publish.workspace = true
-links = "fndsa"
+links = "fn_dsa"
 build = "build.rs"
 # The packaged crate carries the Zig sources in zig/ (scripts/package rust copies them there).
 include = ["Cargo.toml", "build.rs", "src/**", "tests/**", "zig/build.zig", "zig/build.zig.zon", "zig/src/**", "zig/include/**"]

@@ -1,7 +1,7 @@
 # Rust bindings
 
 - `zig-fn-dsa-sys`: raw declarations of `include/fn_dsa.h` (hand-written; a test checks every constant
-  and function against the header). Its build script builds `libfndsa.a` with Zig and links it
+  and function against the header). Its build script builds `libfn_dsa.a` with Zig and links it
   statically.
 - `falcon`: safe API. `no_std`; the default `std` feature adds `std::error::Error` and, through
   `alloc`, `SigningKey::decode`, which boxes the 120 KiB decoded signing key. Without `alloc`, use
@@ -35,7 +35,7 @@ root, installing into `OUT_DIR`. Targets: `{aarch64,x86_64}-apple-darwin` and
 | `FALCON_ZIG` | zig binary (default `zig`, version in `build.zig.zon`) |
 | `FALCON_ZIG_JOBS` | passed to zig as `-j<N>`, the most concurrent jobs |
 | `FALCON_ZIG_TARGET` | Zig `-Dtarget`, for a cargo target without a mapping |
-| `FALCON_LIB_DIR` | link the prebuilt `libfndsa.a` of this directory, without Zig |
+| `FALCON_LIB_DIR` | link the prebuilt `libfn_dsa.a` of this directory, without Zig |
 
 ```sh
 cd bindings/rust

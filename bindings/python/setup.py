@@ -20,16 +20,16 @@ from setuptools.command.bdist_wheel import bdist_wheel
 from setuptools.command.build_py import build_py
 
 ROOT = Path(__file__).resolve().parents[2]
-LIBRARIES = ("libfndsa.so", "libfndsa.dylib", "fndsa.dll")
+LIBRARIES = ("libfn_dsa.so", "libfn_dsa.dylib", "fn_dsa.dll")
 
 
 def library_name(target):
     system = target.split("-")[1] if target else sys.platform
     if system.startswith("win"):
-        return "fndsa.dll"
+        return "fn_dsa.dll"
     if system.startswith(("darwin", "macos")):
-        return "libfndsa.dylib"
-    return "libfndsa.so"
+        return "libfn_dsa.dylib"
+    return "libfn_dsa.so"
 
 
 class BuildWithZig(build_py):
@@ -49,7 +49,7 @@ class BuildWithZig(build_py):
             if jobs:
                 command.append(f"-j{jobs}")
             subprocess.run(command, cwd=ROOT, check=True)
-            folder = "bin" if name == "fndsa.dll" else "lib"
+            folder = "bin" if name == "fn_dsa.dll" else "lib"
             shutil.copy(Path(prefix, folder, name), Path(package, name))
 
 

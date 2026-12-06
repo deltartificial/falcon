@@ -166,8 +166,8 @@ fn addVectors(
     step.dependOn(&run.step);
 }
 
-/// C ABI: libfndsa.a and the shared library in zig-out/lib, fn_dsa.h in zig-out/include. For iOS
-/// only libfndsa.a: a shared library would link libSystem from the iOS SDK, and apps link static.
+/// C ABI: libfn_dsa.a and the shared library in zig-out/lib, fn_dsa.h in zig-out/include. For iOS
+/// only libfn_dsa.a: a shared library would link libSystem from the iOS SDK, and apps link static.
 fn addFfi(
     b: *std.Build,
     module: *std.Build.Module,
@@ -185,13 +185,13 @@ fn addFfi(
     const step = b.step("test-ffi", "Run the C tests against the static and the shared library");
     const linkages: []const std.builtin.LinkMode = if (target.result.os.tag == .ios) &.{.static} else &.{ .static, .dynamic };
     for (linkages) |linkage| {
-        // LLVM: the self-hosted x86_64 backend of Zig 0.15.2 can write a malformed libfndsa.a.
-        const library = b.addLibrary(.{ .name = "fndsa", .root_module = ffi_module, .linkage = linkage, .use_llvm = true });
+        // LLVM: the self-hosted x86_64 backend of Zig 0.15.2 can write a malformed libfn_dsa.a.
+        const library = b.addLibrary(.{ .name = "fn_dsa", .root_module = ffi_module, .linkage = linkage, .use_llvm = true });
         library.installHeader(b.path("include/fn_dsa.h"), "fn_dsa.h");
-        // On Windows the static library and the import library of the DLL are both fndsa.lib.
+        // On Windows the static library and the import library of the DLL are both fn_dsa.lib.
         const windows_static = linkage == .static and target.result.os.tag == .windows;
         const install = b.addInstallArtifact(library, .{
-            .dest_sub_path = if (windows_static) "fndsa_static.lib" else null,
+            .dest_sub_path = if (windows_static) "fn_dsa_static.lib" else null,
         });
         b.getInstallStep().dependOn(&install.step);
         step.dependOn(&addFfiTest(b, library, target, optimize).step);
@@ -203,7 +203,7 @@ fn addFfi(
     }
 }
 
-/// The C ABI as zig-out/wasm/fndsa.wasm for wasm32-freestanding (simd128), single-threaded, so
+/// The C ABI as zig-out/wasm/fn_dsa.wasm for wasm32-freestanding (simd128), single-threaded, so
 /// without `falcon_verify_batch`. It exports its memory and `__heap_base`, above which the caller
 /// manages every buffer.
 fn addWasm(b: *std.Build) void {
@@ -228,12 +228,12 @@ fn addWasm(b: *std.Build) void {
         .strip = true,
         .imports = &.{.{ .name = "fn_dsa", .module = wasm_falcon }},
     });
-    const wasm = b.addExecutable(.{ .name = "fndsa", .root_module = wasm_module });
+    const wasm = b.addExecutable(.{ .name = "fn_dsa", .root_module = wasm_module });
     wasm.entry = .disabled;
     wasm.rdynamic = true;
     wasm_module.export_symbol_names = &.{"__heap_base"};
     const install = b.addInstallArtifact(wasm, .{ .dest_dir = .{ .override = .{ .custom = "wasm" } } });
-    const step = b.step("wasm", "Build zig-out/wasm/fndsa.wasm (wasm32-freestanding, ReleaseFast)");
+    const step = b.step("wasm", "Build zig-out/wasm/fn_dsa.wasm (wasm32-freestanding, ReleaseFast)");
     step.dependOn(&install.step);
 }
 

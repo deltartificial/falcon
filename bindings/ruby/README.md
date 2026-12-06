@@ -28,7 +28,7 @@ of `keygen` without decoding them.
 ## Library
 
 The gem loads `FALCON_LIBRARY` when set, else the library bundled in the gem's `lib/`, else the
-repository's `zig-out` build (`lib/`, or `bin/fndsa.dll` on Windows):
+repository's `zig-out` build (`lib/`, or `bin/fn_dsa.dll` on Windows):
 
 ```sh
 zig build -Doptimize=ReleaseFast   # at the repository root

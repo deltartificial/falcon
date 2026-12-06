@@ -62,7 +62,7 @@ jobs:
           framework=bindings/swift/CFalcon.xcframework
           status=0
           check() {
-            local library="$framework/$1/libfndsa.a" architecture="$2" platform="$3"
+            local library="$framework/$1/libfn_dsa.a" architecture="$2" platform="$3"
             local found
             found=$(otool -arch "$architecture" -l "$library" | awk '
               /cmd LC_BUILD_VERSION/ { inside = 1 }
@@ -74,7 +74,7 @@ jobs:
               status=1
             fi
           }
-          lipo -info "$framework"/*/libfndsa.a
+          lipo -info "$framework"/*/libfn_dsa.a
           check ios-arm64 arm64 2
           check ios-arm64_x86_64-simulator arm64 7
           check ios-arm64_x86_64-simulator x86_64 7

@@ -1,5 +1,5 @@
 module CFalcon [system] {
     header "../../../../include/fn_dsa.h"
-    link "fndsa"
+    link "fn_dsa"
     export *
 }

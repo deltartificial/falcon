@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds libfndsa.a (ReleaseFast, this CPU) into bindings/swift/.native/lib without the shared
+# Builds libfn_dsa.a (ReleaseFast, this CPU) into bindings/swift/.native/lib without the shared
 # library, so that SwiftPM links the static one. On macOS it targets macOS 13, the package's
 # minimum. FALCON_ZIG: the zig binary; FALCON_ZIG_JOBS: passed to zig as -j<N>.
 set -euo pipefail
@@ -14,5 +14,5 @@ if [ "$(uname -s)" = Darwin ]; then
 fi
 rm -rf "$prefix"
 (cd "$swift_dir/../.." && "${FALCON_ZIG:-zig}" build -Doptimize=ReleaseFast ${options[@]+"${options[@]}"} --prefix "$prefix")
-rm -f "$prefix"/lib/libfndsa.so* "$prefix"/lib/libfndsa.dylib
-test -f "$prefix/lib/libfndsa.a"
+rm -f "$prefix"/lib/libfn_dsa.so* "$prefix"/lib/libfn_dsa.dylib
+test -f "$prefix/lib/libfn_dsa.a"

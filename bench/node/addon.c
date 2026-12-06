@@ -1,6 +1,6 @@
 /* An N-API addon over the C ABI, for the native Node harness of docs/BENCH.md (native.mjs). The
  * repository has no native Node binding: this is the thinnest one, to time N-API calls into
- * zig-out/lib/libfndsa.a next to the WebAssembly package.
+ * zig-out/lib/libfn_dsa.a next to the WebAssembly package.
  *
  *   keygen(logn, seed) -> [signingKey, verifyingKey]       encoded keys
  *   signingKey(encoded) -> external                        decoded storage

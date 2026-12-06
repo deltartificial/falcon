@@ -2,6 +2,6 @@
 
 package fndsa
 
-// #cgo LDFLAGS: -lfndsa
+// #cgo LDFLAGS: -lfn_dsa
 // #cgo linux LDFLAGS: -lm -lpthread
 import "C"

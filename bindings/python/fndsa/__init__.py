@@ -119,7 +119,7 @@ def _check(status: int) -> None:
 def _library_path() -> Path:
     if "FALCON_LIBRARY" in os.environ:
         return Path(os.environ["FALCON_LIBRARY"])
-    name = {"darwin": "libfndsa.dylib", "win32": "fndsa.dll"}.get(sys.platform, "libfndsa.so")
+    name = {"darwin": "libfn_dsa.dylib", "win32": "fn_dsa.dll"}.get(sys.platform, "libfn_dsa.so")
     bundled = Path(__file__).with_name(name)
     if bundled.exists():
         return bundled

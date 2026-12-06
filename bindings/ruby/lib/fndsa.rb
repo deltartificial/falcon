@@ -68,9 +68,9 @@ module Falcon
       return ENV["FALCON_LIBRARY"] if ENV["FALCON_LIBRARY"]
 
       windows = Gem.win_platform?
-      name = if windows then "fndsa.dll"
-             elsif RUBY_PLATFORM.include?("darwin") then "libfndsa.dylib"
-             else "libfndsa.so"
+      name = if windows then "fn_dsa.dll"
+             elsif RUBY_PLATFORM.include?("darwin") then "libfn_dsa.dylib"
+             else "libfn_dsa.so"
              end
       bundled = File.join(__dir__, name)
       return bundled if File.exist?(bundled)

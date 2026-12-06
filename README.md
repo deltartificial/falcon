@@ -47,7 +47,7 @@ const fn_dsa = b.dependency("fn_dsa", .{ .target = target, .optimize = optimize 
 exe.root_module.addImport("fn_dsa", fn_dsa.module("fn_dsa"));
 ```
 
-The C ABI (`libfndsa`, `fn_dsa.h`) and the bindings for Go, Rust, Python, Ruby, .NET, Java,
+The C ABI (`libfn_dsa`, `fn_dsa.h`) and the bindings for Go, Rust, Python, Ruby, .NET, Java,
 Node and Swift: [docs/BINDINGS.md](docs/BINDINGS.md).
 
 ## License

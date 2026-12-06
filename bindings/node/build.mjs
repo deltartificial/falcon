@@ -1,4 +1,4 @@
-// zig build wasm into wasm/fndsa.wasm. FALCON_ZIG: the zig binary; FALCON_ZIG_JOBS: zig's -j.
+// zig build wasm into wasm/fn_dsa.wasm. FALCON_ZIG: the zig binary; FALCON_ZIG_JOBS: zig's -j.
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 

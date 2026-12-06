@@ -1,4 +1,4 @@
-import FnDsa
+import Falcon
 
 /-!
 # `lake exe gen [VECTORS [OUTPUT]]`

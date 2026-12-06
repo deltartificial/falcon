@@ -1,6 +1,6 @@
 # Swift bindings
 
-SwiftPM package `Falcon` over the C ABI, linking `libfndsa.a` statically through the `CFalcon`
+SwiftPM package `Falcon` over the C ABI, linking `libfn_dsa.a` statically through the `CFalcon`
 system library target. Swift 6, macOS 13 or later, iOS 14 or later (through the XCFramework) and
 Linux; no Foundation in the library.
 
@@ -27,7 +27,7 @@ keys of `generate` without decoding them.
 ## Linking
 
 `build-native` runs `zig build -Doptimize=ReleaseFast` at the repository root into `.native/`
-(on macOS for macOS 13 and this CPU) and keeps only `libfndsa.a`; the package links it with
+(on macOS for macOS 13 and this CPU) and keeps only `libfn_dsa.a`; the package links it with
 `-L .native/lib` (plus `-lpthread -lm` on Linux) and reads `include/fn_dsa.h` in place. SwiftPM
 takes packages from the root of a repository only, so use a clone as a local dependency; versions
 come from the repository's tags.
@@ -74,7 +74,7 @@ macOS and Linux. iOS 14.0 runs on every device iOS 13 did and is the first with 
 With every binding in [docs/BINDINGS.md](../../docs/BINDINGS.md).
 
 `falcon-bench` times the calls of [`bindings/bench.c`](../bench.c) (decoded keys, "message", empty
-context, raw; best of 5 rounds), both linked against the same `libfndsa.a`, best of 6 alternating
+context, raw; best of 5 rounds), both linked against the same `libfn_dsa.a`, best of 6 alternating
 runs, µs per call:
 
 | Call | C ABI | Swift | Overhead |

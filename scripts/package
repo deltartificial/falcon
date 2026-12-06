@@ -54,7 +54,7 @@ class Platform:
 
     @property
     def shared(self) -> str:
-        return {"linux": "lib/libfndsa.so", "macos": "lib/libfndsa.dylib", "windows": "bin/fndsa.dll"}[self.system]
+        return {"linux": "lib/libfn_dsa.so", "macos": "lib/libfn_dsa.dylib", "windows": "bin/fn_dsa.dll"}[self.system]
 
     @property
     def jni(self) -> str:
@@ -284,11 +284,11 @@ class Builder:
         for identifier, _, _, slices in XCFRAMEWORK_LIBRARIES:
             library = framework / identifier
             (library / "Headers").mkdir(parents=True)
-            archives = [self.native(platform) / "lib/libfndsa.a" for platform in slices]
+            archives = [self.native(platform) / "lib/libfn_dsa.a" for platform in slices]
             if len(archives) == 1:
-                shutil.copy(archives[0], library / "libfndsa.a")
+                shutil.copy(archives[0], library / "libfn_dsa.a")
             else:
-                run([lipo, "-create", *archives, "-output", library / "libfndsa.a"])
+                run([lipo, "-create", *archives, "-output", library / "libfn_dsa.a"])
             shutil.copy(ROOT / "include/fn_dsa.h", library / "Headers/fn_dsa.h")
             (library / "Headers/module.modulemap").write_text(
                 'module CFalcon {\n    header "fn_dsa.h"\n    export *\n}\n')
@@ -304,13 +304,13 @@ def xcframework_plist() -> str:
         variant_entry = f"\t\t\t<key>SupportedPlatformVariant</key>\n\t\t\t<string>{variant}</string>\n" if variant else ""
         libraries.append(f"""\t\t<dict>
 \t\t\t<key>BinaryPath</key>
-\t\t\t<string>libfndsa.a</string>
+\t\t\t<string>libfn_dsa.a</string>
 \t\t\t<key>HeadersPath</key>
 \t\t\t<string>Headers</string>
 \t\t\t<key>LibraryIdentifier</key>
 \t\t\t<string>{identifier}</string>
 \t\t\t<key>LibraryPath</key>
-\t\t\t<string>libfndsa.a</string>
+\t\t\t<string>libfn_dsa.a</string>
 \t\t\t<key>SupportedArchitectures</key>
 \t\t\t<array>
 {architectures}\t\t\t</array>
@@ -522,9 +522,9 @@ class Verifier:
         prefix = f"falcon-{self.version}-{platform.archive}"
         names = ["include/fn_dsa.h", "docs/ABI.md"]
         if platform.system == "windows":
-            names += ["lib/fndsa_static.lib", "lib/fndsa.lib", "bin/fndsa.dll", "bin/fndsa.pdb"]
+            names += ["lib/fn_dsa_static.lib", "lib/fn_dsa.lib", "bin/fn_dsa.dll", "bin/fn_dsa.pdb"]
         else:
-            names += ["lib/libfndsa.a", platform.shared]
+            names += ["lib/libfn_dsa.a", platform.shared]
         self.entries(archive, {f"{prefix}/{name}" for name in names})
         self.library(archive, f"{prefix}/{platform.shared}", platform.machine)
         if archive.files.get(f"{prefix}/include/fn_dsa.h") != (ROOT / "include/fn_dsa.h").read_bytes():
@@ -549,8 +549,8 @@ class Verifier:
 
     def npm(self, archive: Archive) -> None:
         self.entries(archive, {"package/package.json", "package/falcon.js", "package/falcon.d.ts",
-                               "package/wasm/fndsa.wasm", "package/README.md"})
-        self.library(archive, "package/wasm/fndsa.wasm", "wasm")
+                               "package/wasm/fn_dsa.wasm", "package/README.md"})
+        self.library(archive, "package/wasm/fn_dsa.wasm", "wasm")
 
     def java(self, archive: Archive) -> None:
         natives = {f"falcon/native/{platform.name}/{platform.jni}" for platform in platforms()}
@@ -579,7 +579,7 @@ class Verifier:
         self.entries(archive, required, rf"{prefix}/(Cargo\.lock|\.cargo_vcs_info\.json|zig/src/[\w/]+\.zig)")
 
     def crate(self, archive: Archive) -> None:
-        prefix = re.escape(f"falcon-{self.version}")
+        prefix = re.escape(f"zig-fn-dsa-{self.version}")
         required = {f"zig-fn-dsa-{self.version}/{name}" for name in ["Cargo.toml", "Cargo.toml.orig", "src/lib.rs"]}
         self.entries(archive, required, rf"{prefix}/(Cargo\.lock|\.cargo_vcs_info\.json|tests/[\w/]+\.rs|examples/\w+\.rs)")
 
@@ -594,13 +594,13 @@ class Verifier:
         required = {"CFalcon.xcframework/Info.plist"}
         for identifier, expected in XCFRAMEWORK_OBJECTS.items():
             library = f"CFalcon.xcframework/{identifier}"
-            required |= {f"{library}/libfndsa.a", f"{library}/Headers/fn_dsa.h", f"{library}/Headers/module.modulemap"}
-            data = archive.files.get(f"{library}/libfndsa.a")
+            required |= {f"{library}/libfn_dsa.a", f"{library}/Headers/fn_dsa.h", f"{library}/Headers/module.modulemap"}
+            data = archive.files.get(f"{library}/libfn_dsa.a")
             if data is None:
                 continue
             found = {(machine(item), *(build_version(item) or (0, "none"))) for item in objects(data)}
             if found != expected:
-                self.error(f"{archive.path.name}: {identifier}/libfndsa.a has (machine, platform, minimum) "
+                self.error(f"{archive.path.name}: {identifier}/libfn_dsa.a has (machine, platform, minimum) "
                            f"{sorted(found)}, expected {sorted(expected)}")
             if archive.files.get(f"{library}/Headers/fn_dsa.h") != (ROOT / "include/fn_dsa.h").read_bytes():
                 self.error(f"{archive.path.name}: {identifier}/Headers/fn_dsa.h differs from the repository's")

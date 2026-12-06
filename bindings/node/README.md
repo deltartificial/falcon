@@ -6,7 +6,7 @@ a small JavaScript wrapper and its TypeScript declarations. Node 20 or later, an
 ```js
 import { HashId, init, keygen, keygenEncoded, VerifyingKey } from 'fn-dsa-wasm';
 
-await init(); // fetches wasm/fndsa.wasm next to the module; or init(bytes | URL | WebAssembly.Module)
+await init(); // fetches wasm/fn_dsa.wasm next to the module; or init(bytes | URL | WebAssembly.Module)
 const { signingKey, verifyingKey } = keygen(512); // seed from crypto.getRandomValues, or keygen(512, seed)
 const signature = signingKey.sign('message', { context: 'context' }); // Uint8Array
 verifyingKey.verify(signature, 'message', { context: 'context' }); // true or false
@@ -34,7 +34,7 @@ bad argument. There is no batch verification: the module is single-threaded. The
 with simd128 (about 6% faster signing than without, with the same signatures).
 
 ```sh
-npm run build   # zig build wasm into wasm/fndsa.wasm (FALCON_ZIG, FALCON_ZIG_JOBS)
+npm run build   # zig build wasm into wasm/fn_dsa.wasm (FALCON_ZIG, FALCON_ZIG_JOBS)
 npm test        # node:test against vectors/
 npm run bench
 npm pack        # fn-dsa-wasm-<version>.tgz, as releases ship it

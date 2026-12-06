@@ -18,7 +18,7 @@
   "files": [
     "falcon.js",
     "falcon.d.ts",
-    "wasm/fndsa.wasm"
+    "wasm/fn_dsa.wasm"
   ],
   "engines": {
     "node": ">=20"
