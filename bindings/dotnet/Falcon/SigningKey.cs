@@ -21,7 +21,7 @@ public sealed unsafe class SigningKey : IDisposable
     public const int ExternalMuSize = 64;
 
     private readonly byte[] encoded;
-    private readonly Storage decoded = new(Native.DecodedSigningKeySize, secret: true);
+    private readonly Storage decoded;
     private readonly Lock gate = new();
 
     /// <summary>Checks and decodes an encoded signing key.</summary>
@@ -31,6 +31,7 @@ public sealed unsafe class SigningKey : IDisposable
         Degree = DegreeExtensions.Of(encoded.Length, DegreeExtensions.SigningKeySize)
             ?? throw new FalconException(Status.InvalidSigningKey);
         this.encoded = encoded.ToArray();
+        decoded = new Storage(Native.DecodedSigningKeySize, secret: true);
         fixed (byte* key = this.encoded)
         {
             var status = Native.falcon_signing_key_decode(decoded.Pointer, decoded.Size, key, (nuint)this.encoded.Length);
@@ -41,6 +42,9 @@ public sealed unsafe class SigningKey : IDisposable
             }
         }
     }
+
+    /// <summary>Wipes the encoded key of a key collected without <see cref="Dispose"/>; its storage wipes itself.</summary>
+    ~SigningKey() => CryptographicOperations.ZeroMemory(encoded);
 
     /// <summary>The degree of the key.</summary>
     public Degree Degree { get; }
@@ -124,6 +128,7 @@ public sealed unsafe class SigningKey : IDisposable
             {
                 Native.Check(Native.falcon_signing_key_to_verifying_key(decoded.Pointer, pointer, (nuint)verifyingKey.Length));
             }
+            GC.KeepAlive(this);
         }
         return new VerifyingKey(verifyingKey);
     }
@@ -133,7 +138,14 @@ public sealed unsafe class SigningKey : IDisposable
     {
         Span<byte> randomness = stackalloc byte[RandomnessSize];
         RandomNumberGenerator.Fill(randomness);
-        return Sign(message, context, hashId, randomness);
+        try
+        {
+            return Sign(message, context, hashId, randomness);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(randomness);
+        }
     }
 
     /// <summary>Signs with 40 bytes of randomness, fresh for each signature.</summary>
@@ -165,6 +177,7 @@ public sealed unsafe class SigningKey : IDisposable
                 status = Native.falcon_sign(decoded.Pointer, randomnessPointer, contextPointer, (nuint)context.Length,
                     (uint)hashId, messagePointer, (nuint)message.Length, signaturePointer, (nuint)destination.Length);
             }
+            GC.KeepAlive(this);
         }
         Native.Check(status);
     }
@@ -177,5 +190,6 @@ public sealed unsafe class SigningKey : IDisposable
             CryptographicOperations.ZeroMemory(encoded);
             decoded.Dispose();
         }
+        GC.SuppressFinalize(this);
     }
 }

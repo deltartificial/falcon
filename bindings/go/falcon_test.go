@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"errors"
+	"math"
 	"testing"
 )
 
@@ -188,4 +189,51 @@ func TestVerifyBatch(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestVerifyBatchMissingKey(t *testing.T) {
+	sk, vk := randomKey(t, Falcon512)
+	var randomness [RandomnessSize]byte
+	signature, err := sk.Sign(randomness, nil, HashRaw, []byte("message"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := []BatchItem{
+		{nil, signature, nil, HashRaw, []byte("message")},
+		{&VerifyingKey{}, signature, nil, HashRaw, []byte("message")},
+		{vk, signature, nil, HashRaw, []byte("message")},
+	}
+	for _, workers := range []int{0, 1, math.MaxInt} {
+		results := VerifyBatch(items, workers)
+		if results[0] || results[1] || !results[2] {
+			t.Fatalf("%d workers: %v", workers, results)
+		}
+	}
+}
+
+func TestDestroyed(t *testing.T) {
+	sk, _ := randomKey(t, Falcon512)
+	signer := sk.Signer()
+	if _, err := signer.Sign(nil, []byte("message"), (*SignerOptions)(nil)); err != nil {
+		t.Fatalf("nil options: %v", err)
+	}
+	length := len(sk.Bytes())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 100 {
+			sk.Bytes()
+		}
+	}()
+	sk.Destroy()
+	<-done
+	if string(sk.Bytes()) != string(make([]byte, length)) {
+		t.Fatal("bytes after Destroy")
+	}
+	defer func() {
+		if err, ok := recover().(error); !ok || !errors.Is(err, ErrNotDecoded) {
+			t.Fatalf("VerifyingKey after Destroy: %v", err)
+		}
+	}()
+	sk.VerifyingKey()
 }

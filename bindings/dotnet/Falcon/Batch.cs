@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 namespace Falcon;
 
 /// <summary>
@@ -16,22 +18,24 @@ public sealed unsafe class Batch : IDisposable
     public Batch(IReadOnlyList<BatchItem> items)
     {
         ArgumentNullException.ThrowIfNull(items);
-        Count = items.Count;
+        // One read of the items: a list changed between the sizing and the copying would overflow data.
+        var snapshot = items.ToArray();
+        Count = snapshot.Length;
         keys = new VerifyingKey[Count];
         nuint total = 0;
         for (var index = 0; index < Count; index += 1)
         {
-            var item = items[index];
+            var item = snapshot[index];
             keys[index] = item.Key ?? throw new ArgumentException("item without a key", nameof(items));
-            total += (nuint)item.Signature.Length + (nuint)item.Message.Length + (nuint)item.Context.Length;
+            total = checked(total + (nuint)item.Signature.Length + (nuint)item.Message.Length + (nuint)item.Context.Length);
         }
         data = new Storage(Math.Max(total, 1), secret: false);
-        table = new Storage((nuint)Math.Max(Count, 1) * (nuint)sizeof(Native.BatchItem), secret: false);
+        table = new Storage(checked((nuint)Math.Max(Count, 1) * (nuint)sizeof(Native.BatchItem)), secret: false);
         var bytes = (byte*)data.Pointer;
         var native = (Native.BatchItem*)table.Pointer;
         for (var index = 0; index < Count; index += 1)
         {
-            var item = items[index];
+            var item = snapshot[index];
             native[index] = new Native.BatchItem
             {
                 DecodedVerifyingKey = keys[index].Decoded.Pointer,
@@ -44,6 +48,7 @@ public sealed unsafe class Batch : IDisposable
                 HashId = (uint)item.HashId,
             };
         }
+        Debug.Assert(bytes == (byte*)data.Pointer + total);
     }
 
     /// <summary>The number of items.</summary>

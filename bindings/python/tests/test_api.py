@@ -81,6 +81,31 @@ class NegativeTest(unittest.TestCase):
             fndsa.keygen(degree=256)
         with self.assertRaises(TypeError):
             self.vk.verify(self.signature, "message")
+        with self.assertRaises(TypeError):
+            SigningKey("key")
+
+    def test_hash_id_out_of_range(self):
+        for hash_id in (1 << 32, -(1 << 32), (1 << 64) + HashId.RAW, -1):
+            self.assertStatus(Status.INVALID_ARGUMENT, self.vk.verify, self.signature, b"message", hash_id=hash_id)
+            self.assertStatus(Status.INVALID_ARGUMENT, self.sk.sign, b"message", hash_id=hash_id)
+            self.assertStatus(
+                Status.INVALID_ARGUMENT, fndsa.verify, bytes(self.vk), self.signature, b"message", hash_id=hash_id
+            )
+            item = BatchItem(self.vk, self.signature, b"message", b"", hash_id)
+            self.assertEqual(fndsa.verify_batch([item]), [False])
+        with self.assertRaises(TypeError):
+            self.vk.verify(self.signature, b"message", hash_id=0.0)
+        item = BatchItem(self.vk, self.signature, b"message")
+        self.assertEqual(fndsa.verify_batch([item], workers=1 << 32), [True])
+
+    def test_one_shot_verify(self):
+        self.assertTrue(fndsa.verify(bytes(self.vk), self.signature, b"message"))
+        self.assertFalse(fndsa.verify(bytes(self.vk), self.signature, b"other"))
+        self.assertFalse(fndsa.verify(bytes(self.vk), b"", b"message"))
+        self.assertStatus(Status.INVALID_VERIFYING_KEY, fndsa.verify, bytes(self.vk)[1:], self.signature, b"message")
+        self.assertStatus(Status.CONTEXT_TOO_LONG, fndsa.verify, bytes(self.vk), self.signature, b"m", bytes(256))
+        with self.assertRaises(TypeError):
+            fndsa.verify("key", self.signature, b"message")
 
     def test_cleared(self):
         with SigningKey(bytes(self.sk)) as key:
