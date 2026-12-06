@@ -59,7 +59,7 @@ each merged into main once its CI is green, with output always byte-identical to
 The README table is updated in every performance PR (last: #72); it was updated after #66 (machine under load from other apps, so keygen is a
 little high); docs/COMPARE.md was last updated in #58 (main at 6101e65).
 
-## What was merged (#42 to #72)
+## What was merged (#42 to #73)
 
 | PR | Op | Change |
 | --- | --- | --- |
@@ -91,6 +91,7 @@ little high); docs/COMPARE.md was last updated in #58 (main at 6101e65).
 | #67 | docs | README table after #66; Bezout pass measurements |
 | #68 | sign | `ExpandedSigningKey`: the LDL tree built once at init (new type; SigningKey and the C ABI unchanged), sign -7 % |
 | #69 | sign | gaussian0 on the top limb only (12 lanes, 3-limb compare on a tie), two attempts per round: sign -7 % |
+| #73 | keygen | inverse NTT: twiddles without the 1/2 and one division by 2^logn at the end instead of a halving per stage: keygen -0.8 % |
 | #72 | keygen | degree-2 convolution, pass 1: two words per 4-lane vector, the previous word loaded instead of carried; no per-word branch on the length of f: keygen -2.3 % (Falcon-1024) |
 | #71 | keygen | carries of the small convolutions (n <= 4) kept in general registers: keygen -2.7 % |
 | #70 | sign | degree-5 Remez polynomial for exp in the threshold's top byte (bound proven by tools/exp_fit.py), margin 2^-14: sign -2 % |
@@ -139,6 +140,9 @@ little high); docs/COMPARE.md was last updated in #58 (main at 6101e65).
   slack only 2x over its bound) measured like degree 5 within noise.
 - Keccak: SHA3 instructions issue 4 per cycle on M1 Max (all four SIMD pipes), so a round's
   ~66 operations bound it at ~16.5 cycles against ~20 measured; little left.
+- Keygen, after #72: the two-words-a-vector first pass for degree 4 too (+0.4 %); the fixed-point
+  product's `extr` replaced by `lsl` + `orr` (+2.3 %: one more instruction, and extr is not the
+  limit there).
 - Keygen convolution at depth 9 (Falcon-1024): pass 1 ~4.7 % of keygen, the serial carry pass
   ~4 %. A two-halves carry lookahead would be exact but needs a data-dependent fix-up loop.
 - Bezout linear passes: factors hoisted out of the loop and the previous m limb kept in a
