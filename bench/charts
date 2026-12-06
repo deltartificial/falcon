@@ -124,6 +124,7 @@ def panels(title, subtitle, groups, unit_name, scale, reference=(), outliers=())
     The axis ignores the rows whose key is in outliers; one that is longer is cut at the end of the
     axis, marked with a break, and labelled with its value."""
     values = [value / scale for _, rows in groups for _, key, value in rows if key not in outliers]
+    values = values or [value / scale for _, rows in groups for _, _, value in rows]
     step = nice_step(max(values))
     axis_max = step * math.ceil(max(values) / step)
     count = max(len(rows) for _, rows in groups)
@@ -232,8 +233,8 @@ def compare_chart(description, lines, op):
             groups.append((f"FN-DSA-{1 << logn} / Falcon-{1 << logn}", rows))
     if not groups:
         return None
-    unit_name, scale = unit_for([value for _, rows in groups for name, _, value in rows
-                                 if name not in COMPARE_OUTLIERS])
+    values = [value for _, rows in groups for _, key, value in rows if key not in COMPARE_OUTLIERS]
+    unit_name, scale = unit_for(values or [value for _, rows in groups for _, _, value in rows])
     subtitle = (f"{description['cpu']}, {description['os']}: median {unit_name} per operation, one thread, "
                 f"lower is better; a break marks a bar cut at the axis")
     return panels(f"{COMPARE_OPS[op]}, Falcon implementations", subtitle, groups, f"{unit_name} per operation", scale,

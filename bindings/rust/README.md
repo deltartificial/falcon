@@ -3,7 +3,7 @@
 - `zig-fn-dsa-sys`: raw declarations of `include/fn_dsa.h` (hand-written; a test checks every constant
   and function against the header). Its build script builds `libfn_dsa.a` with Zig and links it
   statically.
-- `falcon`: safe API. `no_std`; the default `std` feature adds `std::error::Error` and, through
+- `zig-fn-dsa`: safe API. `no_std`; the default `std` feature adds `std::error::Error` and, through
   `alloc`, `SigningKey::decode`, which boxes the 120 KiB decoded signing key. Without `alloc`, use
   `SigningKey::decode_into` with storage of your own. Nothing else allocates. The `rand_core`
   feature adds `KeyPair::generate_with_rng` and `SigningKey::sign_with_rng` (`rand_core` 0.6).
@@ -43,7 +43,7 @@ cargo test --all-features
 cargo run --release --example bench   # this crate against fn-dsa
 ```
 
-From git: `falcon = { git = "https://github.com/deltartificial/zig-fn-dsa" }` (Zig on the PATH).
+From git: `zig-fn-dsa = { git = "https://github.com/deltartificial/zig-fn-dsa" }` (Zig on the PATH).
 `scripts/package rust` copies the Zig sources into `zig-fn-dsa-sys/zig/` and runs `cargo package`: the
 packaged `zig-fn-dsa-sys` builds them from there. Overhead per call:
 [docs/BINDINGS.md](../../docs/BINDINGS.md).

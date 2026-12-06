@@ -1,4 +1,4 @@
-//! The Rust harness of docs/BENCH.md: the `falcon` crate of bindings/rust.
+//! The Rust harness of docs/BENCH.md: the `zig-fn-dsa` crate of bindings/rust.
 
 use zig_fn_dsa::{verify_batch, BatchItem, Degree, Falcon1024, Falcon512, HashId, KeyPair, SigningKey, VerifyingKey};
 use std::hint::black_box;
