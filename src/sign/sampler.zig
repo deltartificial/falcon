@@ -86,7 +86,7 @@ const attempt_bytes_max = gaussian_bytes + bernoulli_bytes;
 /// Bytes of an attempt decided on its first Bernoulli byte (all but 1 in 256).
 const attempt_stride = gaussian_bytes + 1;
 /// Attempts evaluated together, each where it starts if the ones before take one stride each.
-const attempts_per_round = 3;
+const attempts_per_round = 2;
 const window_bytes = (attempts_per_round - 1) * attempt_stride + attempt_bytes_max;
 
 comptime {
@@ -95,10 +95,46 @@ comptime {
 
 const Attempt = struct { accepted: bool, z: i32, length: usize };
 
+/// The top limbs of the table's rows that have one, and a zero lane, in vectors of 4: the top
+/// limb of the drawn value decides every row unless it equals one of these (it is then also zero
+/// for the rest).
+const Quad = @Vector(4, u32);
+const top_quads = 3;
+const gauss0_top: [top_quads]Quad = blk: {
+    var lanes = [_]u32{0} ** (4 * top_quads);
+    var count = 0;
+    for (gauss0) |row| {
+        if (row[0] == 0) continue;
+        lanes[count] = row[0];
+        count += 1;
+    }
+    std.debug.assert(count < lanes.len);
+    var quads: [top_quads]Quad = undefined;
+    for (&quads, 0..) |*quad, index| quad.* = lanes[4 * index ..][0..4].*;
+    break :blk quads;
+};
+
+const Gaussian0 = struct { z0: i32, bit: i32 };
+
 /// Half-Gaussian sample z0 >= 0 and a uniform bit.
-inline fn gaussian0(bytes: *const [gaussian_bytes]u8) struct { z0: i32, bit: i32 } {
+inline fn gaussian0(bytes: *const [gaussian_bytes]u8) Gaussian0 {
     const low = std.mem.readInt(u64, bytes[0..8], .little);
     const high = std.mem.readInt(u16, bytes[8..10], .little);
+    const bit: i32 = @intCast(low & 1);
+    const v2: u32 = @as(u32, @truncate(low >> 49)) | (@as(u32, high) << 15);
+    const top: Quad = @splat(v2);
+    // Both below 2^31: the difference is zero on a tie and has its top bit set when v2 is below.
+    const d0 = top -% gauss0_top[0];
+    const d1 = top -% gauss0_top[1];
+    const d2 = top -% gauss0_top[2];
+    if (@reduce(.Min, @min(d0, @min(d1, d2))) == 0) return gaussian0Exact(low, high);
+    const below = (d0 >> @splat(31)) + (d1 >> @splat(31)) + (d2 >> @splat(31));
+    return .{ .z0 = @intCast(@reduce(.Add, below)), .bit = bit };
+}
+
+/// gaussian0 on all three limbs of every row: 1 in about 2^27.
+noinline fn gaussian0Exact(low: u64, high: u16) Gaussian0 {
+    @branchHint(.unlikely);
     const bit: i32 = @intCast(low & 1);
     const v0: u32 = (@as(u32, @truncate(low)) >> 1) & 0x00FFFFFF;
     const v1: u32 = @as(u32, @truncate(low >> 25)) & 0x00FFFFFF;
@@ -539,4 +575,29 @@ test "samples and stream use match the one-attempt-at-a-time sampler" {
         try std.testing.expectEqual(reference.next(mu, isigma), sampler.next(mu, isigma));
     }
     try std.testing.expectEqual(reference.prng.nextU64(), sampler.prng.nextU64());
+}
+
+test "gaussian0 on the top limb matches all three limbs, at every row boundary" {
+    var stream = Prng.init("gaussian0");
+    var bytes: [gaussian_bytes]u8 = undefined;
+    for (0..20_000) |index| {
+        stream.nextBytes(&bytes);
+        const drawn = gaussian0(&bytes);
+        const drawn_exact = gaussian0Exact(std.mem.readInt(u64, bytes[0..8], .little), std.mem.readInt(u16, bytes[8..10], .little));
+        try std.testing.expectEqual(drawn_exact, drawn);
+        // Every row's top limb, its neighbours and zero, under random lower limbs.
+        const row = gauss0[index % gauss0.len][0];
+        const tops = [_]u32{ row, row +% 1, row -% 1, 0 };
+        for (tops) |value| {
+            const top = value & 0x7FFFFFFF;
+            var low = std.mem.readInt(u64, bytes[0..8], .little);
+            low = (low & ((1 << 49) - 1)) | (@as(u64, top & 0x7FFF) << 49);
+            std.mem.writeInt(u64, bytes[0..8], low, .little);
+            std.mem.writeInt(u16, bytes[8..10], @intCast(top >> 15), .little);
+            const fast = gaussian0(&bytes);
+            const exact = gaussian0Exact(low, @intCast(top >> 15));
+            try std.testing.expectEqual(exact.z0, fast.z0);
+            try std.testing.expectEqual(exact.bit, fast.bit);
+        }
+    }
 }
