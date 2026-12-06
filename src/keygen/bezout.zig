@@ -205,6 +205,39 @@ fn reductionFactors(approximation: Approximation) Factors {
     return .{ .xa = f0a, .xb = f0b, .ya = f1a, .yb = f1b };
 }
 
+/// v = (x*u - 1) / y, exact and below 2^(62 * v.len): Hensel's division of the low limbs of
+/// x*u - 1 by y, with y_inverse = -1/y mod 2^62.
+fn quotientOfProduct(v: []u64, x: []const u64, u: []const u64, y: []const u64, y_inverse: u64) void {
+    const limbs = v.len;
+    std.debug.assert(x.len == limbs and u.len == limbs and y.len == limbs);
+    @memset(v, 0);
+    for (0..limbs) |i| {
+        var carry: u128 = 0;
+        for (v[i..], u[0 .. limbs - i]) |*limb, uw| {
+            const z = @as(u128, x[i]) * uw + limb.* + carry;
+            limb.* = @as(u64, @truncate(z)) & limb_mask;
+            carry = z >> limb_bits;
+        }
+    }
+    var borrow: u64 = 1;
+    for (v) |*limb| {
+        const z = limb.* -% borrow;
+        limb.* = z & limb_mask;
+        borrow = z >> 63;
+    }
+    for (0..limbs) |i| {
+        const digit = (0 -% (v[i] *% y_inverse)) & limb_mask;
+        var carry: i128 = 0;
+        for (v[i..], y[0 .. limbs - i]) |*limb, yw| {
+            const z = @as(i128, limb.*) - @as(i128, digit) * yw + carry;
+            limb.* = @as(u64, @truncate(@as(u128, @bitCast(z)))) & limb_mask;
+            carry = z >> limb_bits;
+        }
+        std.debug.assert(v[i] == 0);
+        v[i] = digit;
+    }
+}
+
 inline fn conditionalNegate(x: i64, negative: u64) i64 {
     const mask: i64 = @bitCast(negative);
     return (x ^ mask) - mask;
@@ -217,15 +250,14 @@ pub fn bezout(u: []u32, v: []u32, x: []const u32, y: []const u32) u32 {
     std.debug.assert(len >= 1 and len <= words_max);
     std.debug.assert(y.len == len and u.len == len and v.len == len);
     const limbs = @max(limbCount(len), 2);
-    var storage: [8][limbs_max + 1]u64 = undefined;
+    var storage: [7][limbs_max + 1]u64 = undefined;
     const x_limbs = storage[0][0..limbs];
     const y_limbs = storage[1][0..limbs];
     const a = storage[2][0..limbs];
     const b = storage[3][0..limbs];
     const u_first = storage[4][0..limbs];
     const u_second = storage[5][0..limbs];
-    const v_first = storage[6][0..limbs];
-    const v_second = storage[7][0..limbs];
+    const v_limbs = storage[6][0..limbs];
     @memset(x_limbs, 0);
     @memset(y_limbs, 0);
     toLimbs(x_limbs[0..limbCount(len)], x);
@@ -236,10 +268,6 @@ pub fn bezout(u: []u32, v: []u32, x: []const u32, y: []const u32) u32 {
     @memset(u_first, 0);
     u_first[0] = 1;
     @memcpy(u_second, y_limbs);
-    @memset(v_first, 0);
-    @memcpy(v_second, x_limbs);
-    v_second[0] -= 1;
-    const x_inverse = negInverse(x_limbs[0]);
     const y_inverse = negInverse(y_limbs[0]);
     var remaining = 2 * word_bits * len + word_bits;
     while (true) {
@@ -250,15 +278,15 @@ pub fn bezout(u: []u32, v: []u32, x: []const u32, y: []const u32) u32 {
         f.ya = conditionalNegate(f.ya, negatives[1]);
         f.yb = conditionalNegate(f.yb, negatives[1]);
         linearModular(u_first, u_second, y_limbs, y_inverse, f);
-        linearModular(v_first, v_second, x_limbs, x_inverse, f);
         if (remaining <= steps) break;
         remaining -= steps;
     }
     var r = b[0] ^ 1;
     for (b[1..]) |limb| r |= limb;
     if (r != 0) return 0;
+    quotientOfProduct(v_limbs, x_limbs, u_second, y_limbs, y_inverse);
     toWords(u, u_second[0..limbCount(len)]);
-    toWords(v, v_second[0..limbCount(len)]);
+    toWords(v, v_limbs[0..limbCount(len)]);
     return 0xFFFFFFFF;
 }
 
