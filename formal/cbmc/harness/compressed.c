@@ -59,6 +59,7 @@ void harness(void) {
     bool expected_accepted = reference_decode(in, len, expected, N);
     __CPROVER_assert(accepted == expected_accepted, "accepts exactly what the reference accepts");
     if (!accepted) return;
+    REACHABLE("an input is accepted");
     for (size_t i = 0; i < N; i++) {
         __CPROVER_assert(decoded[i] == expected[i], "same coefficients as the reference");
         __CPROVER_assert(decoded[i] >= -BOUND && decoded[i] <= BOUND, "coefficients within 840");

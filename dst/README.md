@@ -8,7 +8,7 @@ zig build dst -Doptimize=ReleaseSafe -- --seed N [--cases K] [--faults F] [--cas
                                         [--require-ref] [--ref-every R] [--ref-tool PATH]
 scripts/dst-sweep --seeds S [--first F] [--jobs J] -- <dst arguments>   # seeds in parallel
 zig build test                    # includes the fuzz tests of dst/fuzz.zig over their corpus
-scripts/dst-mutations [NAME...]   # mutation testing, slow: not part of scripts/check
+scripts/dst-mutations [NAME...]   # mutation testing, slow: scripts/check only runs --check
 ```
 
 `scripts/check` runs `scripts/dst-sweep --seeds 4 -- --cases 18 --faults 8` (a few seconds) and
@@ -63,7 +63,8 @@ raw, the digest size otherwise).
   and 5 workers, exactly the result of verifying each alone.
 - Reference (`--require-ref`, every R-th case, default 4): keys and signature are compared with
   the `fn-dsa` crate through `tools/ref/generate --stdin` (a sweep builds it once and passes the
-  binary with `--ref-tool`). Skipped with a notice without cargo.
+  binary with `--ref-tool`). Without cargo, or with a tool that cannot start, `dst` fails (exit 2)
+  rather than skip the cross-check it was asked for.
 
 ## Fuzzing
 
@@ -127,20 +128,20 @@ then `zig build test -Doptimize=ReleaseSafe` and a 4-seed sweep): 18 of 18 kille
 | Mutation                              | Killed by |
 | ------------------------------------- | --------- |
 | verify-norm-comparison                | tests     |
-| verify-norm-bound-raised              | dst (norm walk) |
-| verify-signature-header-ignored       | dst (wrong header) |
-| verify-signature-longer-accepted      | dst (zero-extended signature) |
-| verifying-key-kind-ignored            | dst (wrong kind nibble) |
+| verify-norm-bound-raised              | tests     |
+| verify-signature-header-ignored       | tests     |
+| verify-signature-longer-accepted      | tests     |
+| verifying-key-kind-ignored            | tests     |
 | signing-key-kind-ignored              | tests     |
 | signing-key-hash-check-dropped        | tests     |
 | fault-self-check-dropped              | tests     |
 | fault-buffer-not-zeroed               | tests     |
-| signing-failed-buffer-not-zeroed      | dst (faults) |
+| signing-failed-buffer-not-zeroed      | dst (signing failure) |
 | hedging-ignores-randomness            | tests     |
 | mu-ignores-hash-identifier            | tests     |
-| compressed-decode-bound-off-by-one    | dst (codec round trip) |
-| compressed-decode-read-off-by-one     | dst (decoders: out of bounds panic) |
-| compressed-decode-minus-zero-accepted | dst (codec: -0) |
+| compressed-decode-bound-off-by-one    | tests     |
+| compressed-decode-read-past-end       | tests     |
+| compressed-decode-minus-zero-accepted | tests     |
 | compressed-decode-padding-ignored     | tests     |
 | trim-decode-minimum-accepted          | tests     |
 | modq-decode-overflow-ignored          | tests     |

@@ -39,6 +39,12 @@ Each harness (`harness/*.c`) is linked with the emitted C into a goto program; `
 then replaces a few functions (below) with `goto-instrument` and runs `cbmc` with the CaDiCaL
 solver.
 
+A proof is vacuous on a branch no input reaches: an assumption or a replaced function that rules
+it out makes every property there hold. The harnesses mark the branches that carry the
+properties with `REACHABLE` (`harness/common.h`), an assertion that fails by design; a run is
+green only when every `REACHABLE` point fails (some input reaches it) and every other property
+holds.
+
 ## What is proved
 
 ### μ (`harness/mu.c`)
@@ -119,16 +125,23 @@ documents, in the order the code checks:
   and then the whole scratch has been wiped (`std.crypto.secureZero` called on all of it).
 - `falcon_signing_key_decode`, `falcon_signing_key_to_verifying_key`, `falcon_sign`,
   `falcon_signing_key_clear`, `falcon_sign`, on storage holding any magic word but that of a
-  decoded key: the statuses as above; a rejected key and a clear wipe the whole storage; after a clear, signing gives `NOT_DECODED`; `CONTEXT_TOO_LONG` and
-  `INVALID_MESSAGE` as for verification; otherwise `OK`, `SIGNING_FAILED` or `FAULT_DETECTED`;
-  and on any error once the key is found, the signature buffer is entirely zero.
+  decoded key, with a key of any length and content: `INVALID_SIGNING_KEY` for a key without
+  the header of its length (0x59 at 1345 bytes, 0x5A at 2369), otherwise `OK` or
+  `INVALID_SIGNING_KEY`; a rejected key and a clear wipe the whole storage; `BUFFER_LENGTH` for
+  a verifying key or signature buffer that is not the size of the decoded key's degree; after a
+  clear, signing gives `NOT_DECODED`; `CONTEXT_TOO_LONG` and `INVALID_MESSAGE` as for
+  verification; otherwise `OK`, `SIGNING_FAILED` or `FAULT_DETECTED`; and on any error once the
+  key is found, the signature buffer is entirely zero.
 
-Verifying keys: every key that is not the right header at the right length, of any content
-(`KEY=0`, in CI). With `CBMC_FULL=1`, also keys of each degree with the right header, zeros, and
-any 7 bytes in one group of four coefficients at any position, so valid keys and keys with a
+Verifying keys: every key, of any length and content, with the decoder of the body
+(`codec.modqDecode`) left to the solver, so a key with the right header at the right length is
+accepted or rejected and verification then runs on it (`KEY=0`, in CI). With `CBMC_FULL=1`,
+also keys of each degree with the right header, zeros, and any 7 bytes in one group of four
+coefficients at any position, through the real decoder, so valid keys and keys with a
 coefficient of q or more (`KEY=512`, `KEY=1024`). Not in CI: both `KEY=512` runs pass, in about
-ten minutes and up to 15 GB each; the `KEY=1024` runs have not been run to the end. Keys with every byte free at the standard sizes are not covered (the modq harness covers
-the decoder on every body at smaller sizes).
+ten minutes and up to 15 GB each; the `KEY=1024` runs have not been run to the end. Keys with
+every byte free at the standard sizes are not covered (the modq harness covers the decoder on
+every body at smaller sizes).
 
 Storage, scratch and wipes: the storage and scratch are Zig globals of the types the C ABI casts
 to (`entry.zig`), so CBMC tracks their fields; storage of any content would be a byte array, and
@@ -145,7 +158,9 @@ Beyond CBMC, CaDiCaL and the Zig C backend, the proofs take these on trust:
 | Keccak-f[1600] | the recorder (`mu.c`), any state (`keccak.h`) | mu, abi | known-answer tests, Lean model |
 | `hash.computeMu`, `hash.hashVerifyingKey` | any output | abi | the mu harness, known answers |
 | `VerifyingKey.verifyMu` | any verdict | abi | known answers, Lean conformance vectors, fuzz tests |
-| `SigningKey.init`, `SigningKey.signWithSeed` | any result, no write | abi | known answers, the fault tests |
+| `codec.modqDecode`, `mq.externalToInternal` | any result, no write | abi, `KEY=0` | the modq harness, the `KEY=512` runs, known answers |
+| `SigningKey.init` after its header and length checks (decoding f, g, F, the recomputation of G and h, the basis) | any result, no write | abi | known answers, fuzz tests |
+| `SigningKey.signWithSeed` | any result, no write | abi | known answers, the fault tests |
 | `keygen.generate` | no write | abi | known answers |
 | `std.crypto.secureZero` | `memset`, recording the range | abi | it is a byte loop |
 
@@ -169,5 +184,7 @@ Two rewrites of the emitted C (`scripts/cbmc`):
   looked at.
 - The decoders at the standard sizes (see the bounds above), and lengths of context and message
   outside the list for μ.
+- `falcon_verify_batch`: the library is emitted single-threaded (`-fsingle-threaded`), where
+  `src/ffi.zig` does not export it.
 - The machine code: the C backend is not the LLVM backend that builds the library, and CBMC's
   C semantics are not the CPU's.

@@ -49,9 +49,9 @@ to           if (!self.public_key.verifyMu(signature, &mu)) {
 
 name signing-failed-buffer-not-zeroed
 file src/sign.zig
-from         if (!self.signWithSeed(&seed, &mu, signature)) {
+from         if (!self.signWithSeed(tree, &seed, &mu, signature)) {
 from             @memset(signature, 0);
-to           if (!self.signWithSeed(&seed, &mu, signature)) {
+to           if (!self.signWithSeed(tree, &seed, &mu, signature)) {
 
 name hedging-ignores-randomness
 file src/sign.zig
@@ -64,25 +64,24 @@ from     if (!raw) shake.update(id.oid);
 
 name compressed-decode-bound-off-by-one
 file src/codec.zig
-from         magnitude += @as(u32, zeros) << 7;
-from         if (magnitude > coefficient_bound) return false;
-to           magnitude += @as(u32, zeros) << 7;
-to           if (magnitude >= coefficient_bound) return false;
+from         return @intFromBool(magnitude > coefficient_bound) | (sign & @intFromBool(magnitude == 0));
+to           return @intFromBool(magnitude >= coefficient_bound) | (sign & @intFromBool(magnitude == 0));
 
-name compressed-decode-read-off-by-one
+name compressed-decode-read-past-end
 file src/codec.zig
-from     for (v) |*coefficient| {
-from         if (read >= in.len) return false;
-to       for (v) |*coefficient| {
-to           if (read > in.len) return false;
+from         if (byte + index < in.len) window |= @as(u64, in[byte + index]) << @intCast(8 * index);
+to           if (byte + index <= in.len) window |= @as(u64, in[byte + index]) << @intCast(8 * index);
 
 name compressed-decode-minus-zero-accepted
 file src/codec.zig
-from         if (sign & ((magnitude -% 1) >> 31) != 0) return false;
+from         return @intFromBool(magnitude > coefficient_bound) | (sign & @intFromBool(magnitude == 0));
+to           return @intFromBool(magnitude > coefficient_bound);
 
 name compressed-decode-padding-ignored
 file src/codec.zig
+from     for (in[used_bytes..]) |byte| {
 from         if (byte != 0) return false;
+to       for (in[used_bytes..]) |byte| {
 to           if (byte != byte) return false;
 
 name trim-decode-minimum-accepted

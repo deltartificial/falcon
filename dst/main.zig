@@ -9,7 +9,8 @@ const case = @import("case.zig");
 const walk = @import("walk.zig");
 const faults = @import("faults.zig");
 const batch = @import("batch.zig");
-const Reference = @import("reference.zig").Reference;
+const reference_module = @import("reference.zig");
+const Reference = reference_module.Reference;
 
 const Options = struct {
     seed: u64 = 0,
@@ -18,8 +19,7 @@ const Options = struct {
     only_case: ?u32 = null,
     require_reference: bool = false,
     reference_every: u32 = 4,
-    /// Builds the reference with cargo, then runs it; a sweep passes the built binary instead.
-    reference_tool: []const u8 = "tools/ref/generate",
+    reference_tool: []const u8 = reference_module.default_tool,
 };
 
 var key: falcon.SigningKey = undefined;
@@ -97,10 +97,13 @@ pub fn main() !void {
         try out.flush();
         std.process.exit(2);
     };
-    var checking = false;
-    if (options.require_reference) {
-        checking = try reference.start(options.reference_tool, allocator);
-        if (!checking) try out.writeAll("skip reference cross-check: cargo not found\n");
+    const checking = options.require_reference;
+    if (checking) {
+        reference.start(options.reference_tool, allocator) catch |err| {
+            try out.print("reference {s} cannot start: {s}\n", .{ options.reference_tool, @errorName(err) });
+            try out.flush();
+            std.process.exit(2);
+        };
     }
     defer if (checking) reference.stop();
     var stats: report.Stats = .{};
