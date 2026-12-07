@@ -1,13 +1,13 @@
 {
-  "ERC-7913 verify": "1172561",
-  "ERC-7913 verify, registered key": "854204",
-  "library verify": "1172750",
-  "library verifyMemory": "1173453",
-  "register": "600512",
-  "verify": "1172694",
-  "verify, registered key": "854084",
-  "verifyMu": "1126926",
-  "verifyMu, registered key": "808314",
-  "verifyPrehashSha256": "1173773",
-  "verifyPrehashed": "1217718"
+  "ERC-7913 verify": "1159939",
+  "ERC-7913 verify, registered key": "844211",
+  "library verify": "1160128",
+  "library verifyMemory": "1160831",
+  "register": "598140",
+  "verify": "1160072",
+  "verify, registered key": "844091",
+  "verifyMu": "1116933",
+  "verifyMu, registered key": "800950",
+  "verifyPrehashSha256": "1161939",
+  "verifyPrehashed": "1205096"
 }

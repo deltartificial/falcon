@@ -14,6 +14,7 @@ import {IERC7913SignatureVerifier} from "./interfaces/IERC7913SignatureVerifier.
 abstract contract FNDSAVerifier is IERC7913SignatureVerifier {
     error InvalidKey();
     error DeploymentFailed();
+    error UnsupportedDegree();
 
     event KeyRegistered(bytes32 indexed keyId, address keyData);
 
@@ -26,6 +27,7 @@ abstract contract FNDSAVerifier is IERC7913SignatureVerifier {
     mapping(bytes32 keyId => address keyData) public keyDataOf;
 
     constructor(uint256 degreeLog) {
+        if (degreeLog != FNDSACore.LOGN_512 && degreeLog != FNDSACore.LOGN_1024) revert UnsupportedDegree();
         logn = degreeLog;
     }
 
@@ -90,6 +92,7 @@ abstract contract FNDSAVerifier is IERC7913SignatureVerifier {
         bytes calldata context,
         bytes calldata signature
     ) external view returns (bool) {
+        if (!FNDSACore.verifyShape(logn, publicKey, context, signature)) return false;
         (, bytes32 oid) = FNDSACore.prehashOid(FNDSACore.SHA2_256, 32);
         return FNDSACore.verify(
             logn,
@@ -164,17 +167,11 @@ abstract contract FNDSAVerifier is IERC7913SignatureVerifier {
         bytes calldata context,
         bytes calldata signature
     ) external view returns (bool) {
+        address keyData = keyDataOf[keyId];
+        if (!FNDSACore.verifyWithKeyDataShape(logn, keyData, context, signature)) return false;
         (, bytes32 oid) = FNDSACore.prehashOid(FNDSACore.SHA2_256, 32);
         return FNDSACore.verifyWithKeyData(
-            logn,
-            keyDataOf[keyId],
-            uint256(sha256(message)),
-            32,
-            FNDSACore.IN_WORD,
-            oid,
-            FNDSACore.OID_SIZE,
-            context,
-            signature
+            logn, keyData, uint256(sha256(message)), 32, FNDSACore.IN_WORD, oid, FNDSACore.OID_SIZE, context, signature
         );
     }
 

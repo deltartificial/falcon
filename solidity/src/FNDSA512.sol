@@ -70,6 +70,7 @@ library FNDSA512 {
         bytes calldata context,
         bytes calldata signature
     ) internal pure returns (bool) {
+        if (!FNDSACore.verifyShape(LOGN, publicKey, context, signature)) return false;
         (, bytes32 oid) = FNDSACore.prehashOid(FNDSACore.SHA2_256, 32);
         return FNDSACore.verify(
             LOGN,
@@ -149,6 +150,7 @@ library FNDSA512 {
         bytes calldata context,
         bytes calldata signature
     ) internal view returns (bool) {
+        if (!FNDSACore.verifyWithKeyDataShape(LOGN, keyData, context, signature)) return false;
         (, bytes32 oid) = FNDSACore.prehashOid(FNDSACore.SHA2_256, 32);
         return FNDSACore.verifyWithKeyData(
             LOGN, keyData, uint256(sha256(message)), 32, FNDSACore.IN_WORD, oid, FNDSACore.OID_SIZE, context, signature

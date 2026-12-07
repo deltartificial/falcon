@@ -6,7 +6,7 @@ import {TestBase} from "./utils/Vm.sol";
 
 /// SHAKE256 against hashlib.shake_256 on the bytes (7 i + 3) mod 256: empty input (the FIPS 202
 /// example), one byte, the rate boundaries 135, 136, 137, 271 and 272, a verifying key's 897, and
-/// outputs of one, two and nine blocks.
+/// outputs of one, two and nine blocks; inputs in the low memory `enter` saves, across FRAME.
 contract Shake256Test is TestBase {
     function input(uint256 length) internal pure returns (bytes memory data) {
         data = new bytes(length);
@@ -60,6 +60,32 @@ contract Shake256Test is TestBase {
             64,
             hex"2e7528cc596f78e4a58d48bf1d173c6ee00dc140f1727d97177b7f6acad96646e52ef1263307474f451cdae375db692646cffd10122715e7c6cae466d70cd367"
         );
+    }
+
+    /// From fresh memory the 2240 bytes end at WORKSPACE_END, their last word at FRAME.
+    function testInputUpToWorkspaceEnd() public pure {
+        check(
+            2240,
+            64,
+            hex"6a25f9d78c848797492b76c7a3ebdb6beee09437978864769acf4452815ecd0b371f817e342d7a7db44f4e820e8778e8ca71418a49bba511f10e2af59b7bce76"
+        );
+    }
+
+    /// 300 bytes allocated at addresses below, across, at and above FRAME (the length word at
+    /// FRAME for 0x940).
+    function testInputAcrossFrame() public pure {
+        uint256[7] memory addresses = [uint256(0x180), 0x8a0, 0x900, 0x920, 0x940, 0x960, 0x1000];
+        for (uint256 i = 0; i < addresses.length; i++) {
+            uint256 at = addresses[i];
+            assembly {
+                mstore(0x40, at)
+            }
+            check(
+                300,
+                64,
+                hex"685d9873233fd4c7ce4bb15d7b947c9841f0e5cc18847a4ef07769ccb13022be75ab878b1c49a037276714755b87c8e553c98b24721f93b444598fb0d5826391"
+            );
+        }
     }
 
     function testPermutationGas() public view {

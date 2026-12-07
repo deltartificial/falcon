@@ -219,8 +219,20 @@ library Shake256 {
 
     /// Zero state; writes the round constants.
     function init() internal pure {
+        reset();
+        loadConstants();
+    }
+
+    /// Zero state (calldata past its end reads as zeros).
+    function reset() internal pure {
         assembly {
-            for { let lane := 0 } lt(lane, 0x320) { lane := add(lane, 0x20) } { mstore(lane, 0) }
+            calldatacopy(0, calldatasize(), 0x%(spare)x)
+        }
+    }
+
+    /// Writes the round constants, which stay until `leave` (nothing else writes them).
+    function loadConstants() internal pure {
+        assembly {
 %(constants)s
         }
     }
@@ -273,15 +285,25 @@ library Shake256 {
 
     /// Writes the RATE bytes of output of the current state at `out` (160 bytes are written).
     function squeeze(uint256 out) internal pure {
+        squeezeWords(out, 5);
+    }
+
+    /// Writes the first 64 bytes of output of the current state at `out`.
+    function squeeze64(uint256 out) internal pure {
+        squeezeWords(out, 2);
+    }
+
+    /// Writes `words` 32-byte words of output (four lanes each) at `out`.
+    function squeezeWords(uint256 out, uint256 words) private pure {
         assembly {
             function swapLaneBytes(v) -> r {
                 r := or(shr(8, and(v, 0x%(m8)x)), shl(8, and(v, 0x%(m8low)x)))
                 r := or(shr(16, and(r, 0x%(m16)x)), shl(16, and(r, 0x%(m16low)x)))
                 r := or(shr(32, and(r, 0x%(m32)x)), shl(32, and(r, 0x%(m32low)x)))
             }
-            for { let word := 0 } lt(word, 5) { word := add(word, 1) } {
+            for { let word := 0 } lt(word, words) { word := add(word, 1) } {
                 let lane := shl(7, word)
-                let v := shl(192, and(mload(lane), 0x%(m64)x))
+                let v := shl(192, mload(lane))
                 v := or(v, shl(128, and(mload(add(lane, 0x20)), 0x%(m64)x)))
                 v := or(v, shl(64, and(mload(add(lane, 0x40)), 0x%(m64)x)))
                 v := or(v, and(mload(add(lane, 0x60)), 0x%(m64)x))
@@ -304,13 +326,30 @@ library Shake256 {
 
     /// SHAKE256(data), `outputLength` bytes. Saves and restores the workspace.
     function digest(bytes memory data, uint256 outputLength) internal pure returns (bytes memory out) {
-        enter(WORKSPACE_END);
         uint256 length = data.length;
+        uint256 source;
+        assembly {
+            source := add(data, 0x20)
+        }
+        enter(WORKSPACE_END);
         uint256 input = free();
         uint256 output;
         assembly {
-            mcopy(input, add(data, 0x20), length)
             output := add(input, and(add(length, 199), not(31)))
+            // [0, savedLength) of memory is at `saved` while the workspace is live.
+            let frame := mload(0x%(frame)x)
+            let savedLength := and(frame, 0xffffffff)
+            let destination := input
+            let remaining := length
+            if lt(source, savedLength) {
+                let part := sub(savedLength, source)
+                if gt(part, remaining) { part := remaining }
+                mcopy(destination, add(shr(128, frame), source), part)
+                destination := add(destination, part)
+                source := add(source, part)
+                remaining := sub(remaining, part)
+            }
+            mcopy(destination, source, remaining)
         }
         init();
         absorb(input, pad(input, length));
@@ -345,6 +384,7 @@ def shake_source():
         "state": STATE,
         "end": KECCAK_END,
         "frame": FRAME,
+        "spare": STATE_SPARE,
         "constants": indent(round_constant_writes(), 3),
         "rounds": indent(permute_body(), 4),
         "complement": indent(complement_lanes(), 3),

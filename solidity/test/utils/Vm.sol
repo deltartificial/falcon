@@ -12,6 +12,7 @@ interface Vm {
     function split(string calldata input, string calldata delimiter) external pure returns (string[] memory outputs);
     function parseUint(string calldata text) external pure returns (uint256 parsed);
     function assume(bool condition) external pure;
+    function chainId(uint256 newChainId) external;
     function snapshotValue(string calldata group, string calldata name, uint256 value) external;
     function snapshotGasLastCall(string calldata group, string calldata name) external returns (uint256 gasUsed);
     function startBroadcast() external;

@@ -229,6 +229,19 @@ contract PropertiesTest is Cases {
         assertFalse(harness1024.verify(address(verifier), v.message, v.context, v.signature), "not key data");
     }
 
+    function testUnsupportedDegree() public {
+        uint256[4] memory degrees = [uint256(0), 8, 11, 2 ** 255];
+        for (uint256 i = 0; i < degrees.length; i++) {
+            try new VerifierOfDegree(degrees[i]) {
+                revert("deployed a verifier of another degree");
+            } catch (bytes memory reason) {
+                assertTrue(bytes4(reason) == FNDSAVerifier.UnsupportedDegree.selector, "UnsupportedDegree");
+            }
+        }
+        assertEq(new VerifierOfDegree(9).logn(), 9, "512");
+        assertEq(new VerifierOfDegree(10).logn(), 10, "1024");
+    }
+
     /// The norm check alone: one coefficient of s1 set, s2's squared norm given (mq.squaredNormBounded
     /// saturates past 840; a zero s2 norm fails verifyMu's overflow test).
     function testNormBoundaries() public {
@@ -250,4 +263,8 @@ contract PropertiesTest is Cases {
             assertFalse(norm.accepts(logn, last, q - 840, bound - 840 * 840 + 1), "negative, past the bound");
         }
     }
+}
+
+contract VerifierOfDegree is FNDSAVerifier {
+    constructor(uint256 degreeLog) FNDSAVerifier(degreeLog) {}
 }
