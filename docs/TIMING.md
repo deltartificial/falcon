@@ -60,6 +60,23 @@ Apple M1 Max, macOS, 1 000 000 measurements per degree:
   rejects, and a signature restarts when s2 is too long or does not compress, with probabilities
   that do not depend on the key (the sampler scales its rejection by σmin/σ to that end). The
   number of iterations varies with the signing randomness, the same way in both classes.
+- Some branches depend on secret values, and dudect, which times whole signatures, does not
+  isolate them. They choose between a fast path and an exact one that gives the same result:
+  - In the sampler, `gaussian0` takes `gaussian0Exact` when the top 31 bits of the sample tie a
+    table entry (about 1 in 2^27 samples).
+    `attempt` takes `exactAttempt` when the first Bernoulli byte equals the top byte of the
+    threshold, or when the f64 estimate of the threshold falls within 2^-14 of a byte boundary
+    (about 1 in 128 attempts). The threshold depends on the secret centre and deviation of the
+    sample.
+  - In key generation, the fixed-point division falls back to the bitwise algorithm out of its
+    range (`fxp.divide`). The reduction of F and G picks a convolution or a row-by-row
+    subtraction from the size of k (`poly.subScaledConvolution`). The binary GCD stops dropping
+    limbs at the first nonzero one (`bezout.shrunkLimbs`).
+
+  The reference evaluates its exact paths on every sample. An attacker who can observe a single
+  branch on a shared core (cache or branch-predictor probes, power or EM traces) learns which path
+  ran, and with it a coarse bound on these secret values. This library is not meant for signing
+  next to an untrusted tenant on the same core.
 - Floating-point operations run on the hardware FPU. Division and square root take a fixed time
   on recent arm64 and x86_64 cores, but not on every CPU; the reference implementation has an
   integer emulation for those, this library does not.

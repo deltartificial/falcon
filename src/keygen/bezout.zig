@@ -307,6 +307,7 @@ pub fn bezout(u: []u32, v: []u32, x: []const u32, y: []const u32) u32 {
     std.debug.assert(y.len == len and u.len == len and v.len == len);
     const limbs = @max(limbCount(len), 2);
     var storage: [7][limbs_max + 1]u64 = undefined;
+    defer std.crypto.secureZero(u8, std.mem.asBytes(&storage));
     const x_limbs = storage[0][0..limbs];
     const y_limbs = storage[1][0..limbs];
     const a = storage[2][0..limbs];

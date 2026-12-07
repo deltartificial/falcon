@@ -1,6 +1,6 @@
 //! SHAKE256 (FIPS 202): on aarch64 with the SHA3 extension (EOR3, RAX1, XAR, BCAX), a sponge over
-//! a permutation on NEON registers that LLVM maps onto those instructions, about 15% faster per
-//! permutation on Apple M1; elsewhere the one of std.
+//! a permutation written in those instructions, about 15% faster per permutation on Apple M1;
+//! elsewhere the one of std.
 const std = @import("std");
 const builtin = @import("builtin");
 
@@ -22,7 +22,6 @@ const round_constants = [rounds]u64{
     0x8000000080008081, 0x8000000000008080, 0x0000000080000001, 0x8000000080008008,
 };
 
-/// Rotation offsets of rho, indexed by x + 5y.
 /// Keccak-f[1600] in one asm loop on the SHA3 extension, a lane per register (v0 to v24): theta as
 /// EOR3 and RAX1, rho and pi in place along the 24-cycle of pi as XAR, chi as BCAX by rows.
 fn permuteVector(state: *[lanes]u64) void {
@@ -139,7 +138,7 @@ fn permuteVector(state: *[lanes]u64) void {
         :
         : [state] "r" (state),
           [constants] "r" (&round_constants),
-        : .{ .v0 = true, .v1 = true, .v2 = true, .v3 = true, .v4 = true, .v5 = true, .v6 = true, .v7 = true, .v8 = true, .v9 = true, .v10 = true, .v11 = true, .v12 = true, .v13 = true, .v14 = true, .v15 = true, .v16 = true, .v17 = true, .v18 = true, .v19 = true, .v20 = true, .v21 = true, .v22 = true, .v23 = true, .v24 = true, .v25 = true, .v26 = true, .v27 = true, .v28 = true, .v29 = true, .v30 = true, .v31 = true, .x9 = true, .x10 = true, .memory = true });
+        : .{ .v0 = true, .v1 = true, .v2 = true, .v3 = true, .v4 = true, .v5 = true, .v6 = true, .v7 = true, .v8 = true, .v9 = true, .v10 = true, .v11 = true, .v12 = true, .v13 = true, .v14 = true, .v15 = true, .v16 = true, .v17 = true, .v18 = true, .v19 = true, .v20 = true, .v21 = true, .v22 = true, .v23 = true, .v24 = true, .v25 = true, .v26 = true, .v27 = true, .v28 = true, .v29 = true, .v30 = true, .v31 = true, .x9 = true, .x10 = true, .nzcv = true, .memory = true });
 }
 
 fn permute(state: *[lanes]u64) void {
