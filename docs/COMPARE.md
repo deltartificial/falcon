@@ -95,8 +95,8 @@ FN-DSA-512 in a median of 94 to 128 µs over separate runs), so smaller differen
 between this library's signing and the reference implementation's `sign_tree`, are within noise;
 the unhardened row in particular is not a precise measure of the cost of the check.
 
-The Apple M1 Max result (64 GB) was measured with other work on the machine (load average about
-10 on 10 cores), keeping the fastest of 5 copies; this library's signing and verification medians
+The Apple M1 Max result (64 GB) was measured with other work on the machine (load average in the
+table below), keeping the fastest of 5 copies; this library's signing and verification medians
 match a quiet `zig build bench` within 2% (key generation times other seeds).
 
 <!-- compare-table:begin -->

@@ -34,7 +34,10 @@ Against other implementations on the same M1 Max, same seeds, one thread ([docs/
 | PQClean aarch64 | 4,645 | 148 | 21.7 | 15,966 | 297 | 42.9 |
 | liboqs 0.16.0 | 4,609 | 150 | 23.4 | 15,807 | 299 | 46.3 |
 
-This library verifies every signature before releasing it; the others do not.
+This library verifies every signature before releasing it; the others do not. This library and
+fn-dsa sign and verify with keys decoded once, outside the timed loop. The reference C decodes the
+verifying key on every verification (its `sign_tree` row signs with a key expanded beforehand),
+and PQClean and liboqs decode the encoded key on every call.
 
 ## Use from Zig
 

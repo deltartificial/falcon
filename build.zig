@@ -27,9 +27,10 @@ pub fn build(b: *std.Build) void {
     });
     module.addOptions("fault_options", faultOptions(b, false));
     addTests(b, target, optimize);
-    addBench(b, module, target);
-    addBenchBatch(b, module, target);
-    addBenchHarness(b, module, target);
+    const release = releaseModule(b, target);
+    addBench(b, release, target);
+    addBenchBatch(b, release, target);
+    addBenchHarness(b, release, target);
     addDudect(b, target);
     addVectors(b, module, target, optimize);
     addFfi(b, module, target, optimize);
@@ -43,6 +44,17 @@ fn faultOptions(b: *std.Build, enabled: bool) *std.Build.Step.Options {
     options.addOption(bool, "enabled", enabled);
     options.addOption(bool, "unhardened", false);
     return options;
+}
+
+/// The library built ReleaseFast whatever `-Doptimize` is, for the benchmarks.
+fn releaseModule(b: *std.Build, target: std.Build.ResolvedTarget) *std.Build.Module {
+    const release = b.createModule(.{
+        .root_source_file = b.path("src/root.zig"),
+        .target = target,
+        .optimize = .ReleaseFast,
+    });
+    release.addOptions("fault_options", faultOptions(b, false));
+    return release;
 }
 
 /// The tests embed the files of `vectors/` as `@embedFile("vectors/<name>")`.
@@ -76,7 +88,7 @@ fn addBench(b: *std.Build, module: *std.Build.Module, target: std.Build.Resolved
         .imports = &.{.{ .name = "fn_dsa", .module = module }},
     });
     const bench = b.addExecutable(.{ .name = "bench", .root_module = bench_module });
-    const step = b.step("bench", "Time key generation, signing and verification (build with -Doptimize=ReleaseFast)");
+    const step = b.step("bench", "Time key generation, signing and verification (ReleaseFast)");
     step.dependOn(&b.addRunArtifact(bench).step);
 }
 
@@ -88,7 +100,7 @@ fn addBenchBatch(b: *std.Build, module: *std.Build.Module, target: std.Build.Res
         .imports = &.{.{ .name = "fn_dsa", .module = module }},
     });
     const bench = b.addExecutable(.{ .name = "bench-batch", .root_module = bench_module });
-    const step = b.step("bench-batch", "Time batch verification across threads (build with -Doptimize=ReleaseFast)");
+    const step = b.step("bench-batch", "Time batch verification across threads (ReleaseFast)");
     step.dependOn(&b.addRunArtifact(bench).step);
 }
 

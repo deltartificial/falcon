@@ -16,7 +16,7 @@ the fuzz tests over their corpus.
 
 The harness is built against its own instance of the library with the `fault_options.enabled`
 build option on, which compiles the fault sites of `src/fault.zig` into signing. The exported
-`falcon` module, the C libraries, the benchmark and the vector checker are built with it off.
+`fn_dsa` module, the C libraries, the benchmark and the vector checker are built with it off.
 
 ## Cases
 

@@ -100,7 +100,7 @@ fn controlDelay(key: *const falcon.SigningKey) void {
     }
 }
 
-/// Time one signature, in nanoseconds, with the key of `class` copied into the working key.
+/// Time one signature, in nanoseconds, with the key of `class` decoded into the working key.
 fn measure(options: *const Options, class: u1, random: std.Random, signature: []u8) !f64 {
     const key_index = if (class == 0) 0 else 1 + random.uintLessThan(usize, pool_size);
     try working_key.init(encoded_keys[key_index][0..falcon.signingKeySize(options.logn)]);

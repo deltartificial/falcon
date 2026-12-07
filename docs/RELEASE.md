@@ -65,13 +65,13 @@ Archives written by `scripts/package` are reproducible (sorted, owner 0, the las
 
 | File | Contents |
 | --- | --- |
-| `falcon-<v>-<target>.tar.gz`, `.zip` for Windows | `include/fn_dsa.h`, `docs/ABI.md` and the libraries: `lib/libfn_dsa.a` and `lib/libfn_dsa.so` or `lib/libfn_dsa.dylib`; on Windows `lib/fn_dsa_static.lib`, `bin/fn_dsa.dll`, its import library `lib/fn_dsa.lib` and `bin/falcon.pdb` |
+| `falcon-<v>-<target>.tar.gz`, `.zip` for Windows | `include/fn_dsa.h`, `docs/ABI.md` and the libraries: `lib/libfn_dsa.a` and `lib/libfn_dsa.so` or `lib/libfn_dsa.dylib`; on Windows `lib/fn_dsa_static.lib`, `bin/fn_dsa.dll`, its import library `lib/fn_dsa.lib` and `bin/fn_dsa.pdb` |
 | `fn-dsa-wasm-<v>.tgz` | npm package `fn-dsa-wasm`: `falcon.js`, `falcon.d.ts`, `wasm/fn_dsa.wasm` |
 | `fndsa-<v>-py3-none-<platform>.whl` | Python wheels with the shared library: `manylinux_2_17_{x86_64,aarch64}`, `macosx_11_0_{x86_64,arm64}`, `win_amd64` |
 | `fn-dsa-java-<v>.jar`, `falcon-kotlin-<v>.jar` | `falcon_jni` for linux-x86_64, linux-aarch64, macos-x86_64, macos-aarch64, windows-x86_64; the Kotlin extensions |
 | `FnDsa.<v>.nupkg` | `runtimes/{linux-x64,linux-arm64,osx-x64,osx-arm64,win-x64}/native/` |
 | `fndsa-<v>-<platform>.gem` | platform gems with the shared library: `x86_64-linux-gnu`, `aarch64-linux-gnu`, `x86_64-darwin`, `arm64-darwin`, `x64-mingw-ucrt` |
-| `zig-fn-dsa-sys-<v>.crate`, `falcon-<v>.crate` | `cargo package`; `zig-fn-dsa-sys` carries the Zig sources in `zig/` and builds them with Zig |
+| `zig-fn-dsa-sys-<v>.crate`, `zig-fn-dsa-<v>.crate` | `cargo package`; `zig-fn-dsa-sys` carries the Zig sources in `zig/` and builds them with Zig |
 | `falcon-swift-<v>.xcframework.zip` | `CFalcon.xcframework`: `libfn_dsa.a`, `fn_dsa.h` and a module map in `macos-arm64_x86_64` (macOS 11.0), `ios-arm64` and `ios-arm64_x86_64-simulator` (iOS 14.0) |
 | `falcon-solidity-<v>.tar.gz` | `src/` of `solidity/` and its README |
 | `SHA256SUMS` | the SHA-256 of every file above |
@@ -85,7 +85,7 @@ Swift: there is no `Package.swift` at the repository root. SwiftPM refuses the `
 manifest would have to point a `binaryTarget` at the release's XCFramework with its checksum,
 which is only known once the tag's packages are built. Use the XCFramework from the release
 (`.binaryTarget(name: "CFalcon", url: ".../falcon-swift-<v>.xcframework.zip", checksum: "...")`,
-the checksum being its SHA-256, under a copy of `bindings/swift/Sources/Falcon`; this is the way for
+the checksum being its SHA-256, under a copy of `bindings/swift/Sources/FnDsa`; this is the way for
 iOS) or a clone as a path dependency (macOS and Linux). `.github/workflows/ios.yml` runs the Swift
 tests on the iOS simulator against the XCFramework on every pull request that touches the library,
 the vectors, the packaging or the Swift bindings.
@@ -107,7 +107,7 @@ exists yet; until a variable is set, its job is skipped.
 | --- | --- | --- | --- |
 | `publish-npm` | `PUBLISH_NPM` | `NPM_TOKEN` (automation token) | `fn-dsa-wasm` (dist-tag `next` for a prerelease) |
 | `publish-pypi` | `PUBLISH_PYPI` | `PYPI_API_TOKEN` | the `fndsa` wheels, with twine |
-| `publish-crates` | `PUBLISH_CRATES` | `CARGO_REGISTRY_TOKEN` | `zig-fn-dsa-sys`, then `falcon` (`cargo publish --workspace`, Zig sources staged) |
+| `publish-crates` | `PUBLISH_CRATES` | `CARGO_REGISTRY_TOKEN` | `zig-fn-dsa-sys`, then `zig-fn-dsa` (`cargo publish --workspace`, Zig sources staged) |
 | `publish-rubygems` | `PUBLISH_RUBYGEMS` | `RUBYGEMS_API_KEY` | the `fndsa` platform gems |
 | `publish-nuget` | `PUBLISH_NUGET` | `NUGET_API_KEY` | `FnDsa` |
 | `publish-maven` | `PUBLISH_MAVEN` | `MAVEN_CENTRAL_USERNAME`, `MAVEN_CENTRAL_PASSWORD` (Central Portal user token), `MAVEN_SIGNING_KEY` (ASCII-armored secret key), `MAVEN_SIGNING_PASSWORD` | `io.github.deltartificial.falcon:falcon` and `:falcon-kotlin`, signed, as a bundle to the Central Publisher Portal, released from the portal by hand |
@@ -116,8 +116,7 @@ Before turning one on:
 
 - Every manifest declares `MIT OR Apache-2.0` (LICENSE-MIT, LICENSE-APACHE at the root); a new
   binding needs the same field.
-- crates.io: the name `falcon` is taken. Rename the safe crate's package (its library can stay
-  `falcon` with `[lib] name = "falcon"`); `zig-fn-dsa-sys` is free.
+- crates.io: check that `zig-fn-dsa` and `zig-fn-dsa-sys` are still free.
 - Maven Central: the namespace `io.github.deltartificial` must be verified on the portal, and the
   POM needs `developers`.
 - npm (`fn-dsa-wasm`), PyPI and RubyGems (`fndsa`) and NuGet (`FnDsa`) names were free when this

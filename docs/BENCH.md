@@ -21,7 +21,7 @@ bench/charts                               # docs/charts from the latest result 
 | `zig` | `bench/zig` | the Zig API (`falcon.generate`, `SigningKey.sign`, `VerifyingKey.verify`, `batch.verifyBatch`) |
 | `zig-unhardened` | `bench/zig` | the same, signing only, against a build that skips the check of every signature (below) |
 | `c` | `bench/c` | the C ABI of `zig-out/lib/libfn_dsa.a` |
-| `rust` | `bench/rust` | the `falcon` crate, linked with the same `libfn_dsa.a` (`FALCON_LIB_DIR`) |
+| `rust` | `bench/rust` | the `zig-fn-dsa` crate, linked with the same `libfn_dsa.a` (`FALCON_LIB_DIR`) |
 | `go` | `bench/go` | the cgo package of `bindings/go` |
 | `python` | `bench/python` | the ctypes package of `bindings/python` |
 | `node` | `bench/node/native.mjs` | `bench/node/addon.c`, an N-API addon over the C ABI (the repository has no native Node binding; this is the thinnest one) |
