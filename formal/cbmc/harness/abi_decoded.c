@@ -37,11 +37,15 @@ void harness(void) {
         __CPROVER_assert(decoded == FALCON_ERROR_ALIGNMENT, "decode: misaligned storage, alignment");
     } else if (storage_len < FALCON_DECODED_VERIFYING_KEY_SIZE) {
         __CPROVER_assert(decoded == FALCON_ERROR_BUFFER_LENGTH, "decode: short storage, buffer length");
-    } else if (!valid_verifying_key(key, key_len)) {
+    } else if (!verifying_key_may_decode(key, key_len)) {
         __CPROVER_assert(decoded == FALCON_ERROR_INVALID_VERIFYING_KEY, "decode: bad key, invalid verifying key");
-    } else {
+    } else if (verifying_key_must_decode(key, key_len)) {
         __CPROVER_assert(decoded == FALCON_OK, "decode: a valid key decodes");
+    } else {
+        __CPROVER_assert(decoded == FALCON_OK || decoded == FALCON_ERROR_INVALID_VERIFYING_KEY,
+                         "decode: a key with the right header decodes or is invalid");
     }
+    if (decoded == FALCON_OK) REACHABLE("decode: a key decodes");
 
     CHOOSE(signature, signature_len, signature_buffer);
     CHOOSE(context, context_len, context_buffer);
@@ -57,6 +61,7 @@ void harness(void) {
     } else if (decoded != FALCON_OK) {
         __CPROVER_assert(status == FALCON_ERROR_NOT_DECODED, "storage without a key: not decoded");
     } else {
+        REACHABLE("verify decoded: a decoded key");
         assert_verify_status(status, signature, signature_len, context, context_len, hash_id, message, message_len);
     }
 }

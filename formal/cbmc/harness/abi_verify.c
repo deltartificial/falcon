@@ -1,5 +1,5 @@
 /* falcon_verify for every argument: each buffer NULL (with any length) or a buffer (with a
- * length that fits it), the key of any content, any hash identifier code. The status is the
+ * length that fits it), the keys of abi.h, any hash identifier code. The status is the
  * documented one; the signature check itself (verifyMu) is left to the solver, any verdict. */
 #include "abi.h"
 
@@ -18,9 +18,12 @@ void harness(void) {
                                message, message_len);
     if (NULL_WITH_LENGTH(key, key_len)) {
         __CPROVER_assert(status == FALCON_ERROR_INVALID_ARGUMENT, "NULL key: invalid argument");
-    } else if (!valid_verifying_key(key, key_len)) {
+    } else if (!verifying_key_may_decode(key, key_len)) {
         __CPROVER_assert(status == FALCON_ERROR_INVALID_VERIFYING_KEY, "bad key: invalid verifying key");
+    } else if (!verifying_key_must_decode(key, key_len) && status == FALCON_ERROR_INVALID_VERIFYING_KEY) {
+        /* KEY 0: a body the decoder left to the solver rejects. */
     } else {
+        REACHABLE("verify: a decoded key");
         assert_verify_status(status, signature, signature_len, context, context_len, hash_id, message, message_len);
     }
 }

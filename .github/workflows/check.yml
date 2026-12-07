@@ -202,8 +202,8 @@ jobs:
         run: cd bindings/dotnet && dotnet test --project Falcon.Tests
 
   # Bounded model checking of the library emitted as C (formal/cbmc): the mu computation, the
-  # signature and public key decoders against references, verification at small degrees, and
-  # the argument checks of the C ABI.
+  # signature and public key decoders against references, and the argument checks of the C ABI
+  # (the cryptography itself left to the solver; verification is not model checked).
   cbmc:
     name: cbmc (formal/cbmc)
     runs-on: ubuntu-24.04

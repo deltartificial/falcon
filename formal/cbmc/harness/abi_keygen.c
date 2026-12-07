@@ -42,6 +42,7 @@ void harness(void) {
                verifying_key_len != falcon_verifying_key_size(logn)) {
         __CPROVER_assert(status == FALCON_ERROR_BUFFER_LENGTH, "wrong length: buffer length");
     } else {
+        REACHABLE("valid arguments");
         __CPROVER_assert(status == FALCON_OK, "valid arguments: a key pair");
         __CPROVER_assert(wiped_pointer == scratch && wiped_length == FALCON_KEYGEN_SCRATCH_SIZE,
                          "the whole scratch is wiped");

@@ -15,6 +15,11 @@ void cbmc_zig_panic(const char *message) {
     __CPROVER_assume(0);
 }
 
+/* A point some input must reach: a property that fails by design. scripts/cbmc requires every
+ * one to fail and every other property to hold, so a branch that the assumptions or the
+ * replaced functions make dead fails the run instead of passing vacuously. */
+#define REACHABLE(what) __CPROVER_assert(0, "reachable: " what)
+
 uint8_t nondet_u8(void);
 uint32_t nondet_u32(void);
 size_t nondet_size(void);

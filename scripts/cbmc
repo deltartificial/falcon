@@ -5,10 +5,11 @@
 #   scripts/cbmc NAME...    only these harnesses (see `harnesses` below)
 #
 # The library is emitted as C by the Zig compiler (ReleaseSafe, so every safety check stays in),
-# compiled with goto-cc together with a harness, and checked by cbmc. ZIG, CBMC_SOLVER,
-# CBMC_ONLY (an extended regular expression: only the runs whose name matches), CBMC_FULL (add the
-# slow runs: C ABI with keys of the standard sizes) and CBMC_KEEP (keep the work directory) can be
-# set in the environment.
+# compiled with goto-cc together with a harness, and checked by cbmc. A run is green when every
+# property holds except the REACHABLE points of the harnesses, which must all fail. ZIG,
+# CBMC_SOLVER, CBMC_ONLY (an extended regular expression: only the runs whose name matches),
+# CBMC_FULL (add the slow runs: C ABI with keys of the standard sizes) and CBMC_KEEP (keep the
+# work directory) can be set in the environment.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ZIG="${ZIG:-zig}"
@@ -65,7 +66,14 @@ verify_mu=$(symbol verify_VerifyingKey_verifyMu)
 compute_mu=$(symbol hash_computeMu)
 hash_verifying_key=$(symbol hash_hashVerifyingKey)
 sign_with_seed=$(symbol sign_SigningKey_signWithSeed)
-signing_key_init=$(symbol sign_SigningKey_init)
+decode_small_polynomials=$(symbol sign_SigningKey_decodeSmallPolynomials)
+recompute_public_parts=$(symbol sign_SigningKey_recomputePublicParts)
+decode_public_key=$(symbol sign_SigningKey_decodePublicKey)
+compute_basis=$(symbol sign_SigningKey_computeBasis)
+modq_decode=$(symbol codec_modqDecode)
+add_bytes=$(symbol crypto_keccak_p_KeccakF_281600_29_addBytes)
+extract_bytes=$(symbol crypto_keccak_p_KeccakF_281600_29_extractBytes)
+external_to_internal=$(symbol mq_externalToInternal)
 generate=$(symbol keygen_generate)
 compressed_encode_loop="$(symbol codec_compressedEncode).0"
 secure_zero=$(symbol 'crypto_secureZero__anon_[0-9]+')
@@ -111,16 +119,31 @@ run() {
         return
     fi
     start=$(date +%s)
-    if build "$1" "$2" "$3" "$4" >"$log" 2>&1 &&
-        cbmc "$work/$1.goto" --function harness --object-bits 16 --sat-solver "$SOLVER" \
-            "${checks[@]}" "${@:5}" >>"$log" 2>&1; then
+    if build "$1" "$2" "$3" "$4" >"$log" 2>&1 && verdict "$1" "$log" "${@:5}"; then
         printf 'green %-52s %ss\n' "$name" "$(($(date +%s) - start))"
     else
         printf 'red   %-52s %ss\n' "$name" "$(($(date +%s) - start))"
-        grep -E ': FAILURE$' "$log" | head -n 40 || true
+        unexpected "$log" | head -n 40 || true
         tail -n 5 "$log"
         status=1
     fi
+}
+# The properties of a run that did not come out as they should: every REACHABLE point of the
+# harnesses (common.h) fails, every other property holds. A REACHABLE point that holds is a
+# branch no input reaches, a vacuous proof.
+unexpected() {
+    grep -E ': (SUCCESS|FAILURE)$' "$1" | grep -E '\] line [0-9]+ reachable: .*: SUCCESS$|: FAILURE$' |
+        grep -vE '\] line [0-9]+ reachable: .*: FAILURE$'
+}
+# verdict NAME LOG CBMC-OPTIONS...: cbmc on the program, true when every property is as expected.
+verdict() {
+    local program="$work/$1.goto" log=$2 code=0
+    cbmc "$program" --function harness --object-bits 16 --sat-solver "$SOLVER" \
+        "${checks[@]}" "${@:3}" >>"$log" 2>&1 || code=$?
+    # 0: every property holds; 10: some fail (the REACHABLE points among them).
+    [ "$code" -eq 0 ] || [ "$code" -eq 10 ] || return 1
+    grep -qE ': (SUCCESS|FAILURE)$' "$log" || return 1
+    ! unexpected "$log" >/dev/null
 }
 
 havoc_keccak="--replace-calls ${permute}:cbmc_keccak_havoc"
@@ -168,13 +191,16 @@ harness_mu() {
     done
 }
 # The C ABI: hashing (mu, the hash of the verifying key) and the signature check are left to the
-# solver, so loops run over the key encodings only.
+# solver, so loops run over the key encodings only. With every key (KEY=0), so is the body of a
+# verifying key (codec.modqDecode, then the conversion of h): a key with the right header at the
+# right length decodes or not, and verification runs on it.
 harness_abi() {
-    local stubs
+    local stubs every_key
     stubs="$havoc_keccak;$(nondet "$compute_mu");$(nondet "$hash_verifying_key");$(nondet "$verify_mu")"
+    every_key="$stubs;$(nondet "$modq_decode");$(nondet "$external_to_internal")"
     run "abi sizes, every logn" abi_sizes.c "" "" --unwind 2
-    run "abi verify, every other key" abi_verify.c "-DKEY=0" "$stubs" --unwind 10
-    run "abi verifying key decode, verify decoded, every other key" abi_decoded.c "-DKEY=0" "$stubs" --unwind 10
+    run "abi verify, every key" abi_verify.c "-DKEY=0" "$every_key" --unwind 10
+    run "abi verifying key decode, verify decoded, every key" abi_decoded.c "-DKEY=0" "$every_key" --unwind 10
     # Keys of the standard sizes with a free group: about ten minutes and 15 GB each, not in CI.
     if [ -n "${CBMC_FULL:-}" ]; then
         for key in 512 1024; do
@@ -184,8 +210,14 @@ harness_abi() {
     fi
     local wipe="--replace-calls ${secure_zero}:cbmc_secure_zero"
     run "abi keygen" abi_keygen.c "" "$wipe;$(nondet "$generate")" --unwind 10
+    # SigningKey.init keeps its header and length checks; what follows them is left to the solver.
+    local signing_key_init sponge
+    signing_key_init="$(nondet "$decode_small_polynomials");$(nondet "$recompute_public_parts")"
+    signing_key_init+=";$(nondet "$decode_public_key");$(nondet "$compute_basis")"
+    # Signing derives its seed with SHAKE256: blocks of 17 lanes in and out, 25 lanes permuted.
+    sponge="$add_bytes.0:18,$extract_bytes.0:18,cbmc_keccak_havoc.0:26"
     run "abi signing key decode, clear, sign" abi_signing_key.c "" \
-        "$wipe;$stubs;$(nondet "$signing_key_init");$(nondet "$sign_with_seed")" --unwind 10
+        "$wipe;$stubs;$signing_key_init;$(nondet "$sign_with_seed")" --unwind 10 --unwindset "$sponge"
 }
 
 harnesses=(compressed modq mu abi)

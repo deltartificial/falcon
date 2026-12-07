@@ -32,6 +32,7 @@ void harness(void) {
     }
     __CPROVER_assert((read != REJECTED) == expected, "accepts exactly what the reference accepts");
     if (read == REJECTED) return;
+    REACHABLE("a key is accepted");
     __CPROVER_assert(read == SIZE, "reads the whole key");
     for (size_t i = 0; i < N; i++) {
         __CPROVER_assert(decoded[i] == field(in, i), "same coefficients as the reference");

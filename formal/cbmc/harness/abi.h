@@ -23,8 +23,9 @@ void cbmc_secure_zero(cbmc_volatile_bytes bytes) {
 /* The verifying keys a run covers (scripts/cbmc runs each): KEY 512 or 1024, the key of that
  * degree with its header, zeros, and any value in one group of 4 coefficients (7 bytes) at any
  * position, so valid keys and keys with a coefficient of q or more (harness modq.c covers the
- * decoder on every body at smaller degrees); KEY 0, every other key (any length, any content),
- * all rejected before the body is read. */
+ * decoder on every body at smaller degrees); KEY 0, every key (any length, any content), with
+ * the body decoder (codec.modqDecode) left to the solver: a key with the right header at the
+ * right length is accepted or rejected, any other is rejected before the body is read. */
 /* A misaligned pointer, into an object of its own: a pointer into the real storage at a symbolic
  * offset would make every write through the storage a byte-level update at that offset, which CBMC
  * cannot convert in reasonable memory. The C ABI rejects it before any access. */
@@ -67,9 +68,6 @@ static void choose_verifying_key(const uint8_t **key, size_t *length, uint8_t *b
     *key = nondet_bool() ? NULL : buffer;
     *length = nondet_size();
     __CPROVER_assume(*key == NULL || *length <= capacity);
-    __CPROVER_assume(*key == NULL ||
-                     !((*length == FALCON512_VERIFYING_KEY_SIZE && buffer[0] == FALCON_LOGN_512) ||
-                       (*length == FALCON1024_VERIFYING_KEY_SIZE && buffer[0] == FALCON_LOGN_1024)));
 #endif
 }
 
@@ -114,6 +112,33 @@ static bool valid_verifying_key(const uint8_t *key, size_t length) {
     return true;
 }
 
+/* The header of a verifying key at its length: 0x09 at 897 bytes or 0x0A at 1793. */
+static bool verifying_key_header(const uint8_t *key, size_t length) {
+    if (key == NULL) return false;
+    return (length == FALCON512_VERIFYING_KEY_SIZE && key[0] == FALCON_LOGN_512) ||
+           (length == FALCON1024_VERIFYING_KEY_SIZE && key[0] == FALCON_LOGN_1024);
+}
+
+/* Whether the C ABI may accept the key, and whether it must: with KEY 0 the body decoder is left
+ * to the solver, so a key with the right header may be either; otherwise the reference decides. */
+static bool verifying_key_may_decode(const uint8_t *key, size_t length) {
+#if KEY == 0
+    return verifying_key_header(key, length);
+#else
+    return valid_verifying_key(key, length);
+#endif
+}
+
+static bool verifying_key_must_decode(const uint8_t *key, size_t length) {
+#if KEY == 0
+    (void)key;
+    (void)length;
+    return false;
+#else
+    return valid_verifying_key(key, length);
+#endif
+}
+
 /* The checks shared by falcon_verify and falcon_verify_decoded once the key is accepted. */
 static void assert_verify_status(int status, const uint8_t *signature, size_t signature_len,
                                  const uint8_t *context, size_t context_len, uint32_t hash_id,
@@ -126,6 +151,7 @@ static void assert_verify_status(int status, const uint8_t *signature, size_t si
     } else if (hash_id == FALCON_HASH_EXTERNAL_MU && message_len != FALCON_EXTERNAL_MU_SIZE) {
         __CPROVER_assert(status == FALCON_ERROR_INVALID_MESSAGE, "external mu not 64 bytes: invalid message");
     } else {
+        REACHABLE("verify: a verdict");
         __CPROVER_assert(status == FALCON_OK || status == FALCON_ERROR_INVALID_SIGNATURE,
                          "otherwise a verdict");
     }
