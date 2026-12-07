@@ -145,5 +145,6 @@ else
     binding "solidity: FN-DSA verifiers" forge check_solidity
 fi
 step "fmt dst" "$ZIG" fmt --check dst
+step "dst mutations: each matches its source once" scripts/dst-mutations --check
 step "dst sweep: 4 seeds x 18 cases, faults" scripts/dst-sweep --seeds 4 -- --cases 18 --faults 8
 exit "$status"

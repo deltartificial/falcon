@@ -1,48 +1,92 @@
 #!/usr/bin/env bash
 # Usage: scripts/dst-mutations [NAME...]
+#        scripts/dst-mutations --check
 # Applies each mutation of dst/mutations.txt (or the named ones) to a temporary copy of the
 # repository, runs the tests and a short simulation sweep there, and reports whether the mutation
 # was killed. Fails if any mutation survives or does not apply.
+# --check only reads dst/mutations.txt against the sources (scripts/check runs it): every block
+# well formed, every name once, every mutation a change that matches its file exactly once, and
+# before the file's first test (not in test code).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ZIG="${ZIG:-zig}"
 root=$(pwd)
+# mutations MODE [NAME DIRECTORY]: "check" every block against the sources here, or "apply" the
+# block NAME to the copy of the repository in DIRECTORY.
+mutations() {
+    python3 -I - "$@" <<'PYTHON'
+import sys
+
+mode = sys.argv[1]
+blocks = []
+for text in open("dst/mutations.txt").read().split("\n\n"):
+    fields = {"name": [], "file": [], "from": [], "to": []}
+    for line in text.splitlines():
+        if line.startswith("#"):
+            continue
+        key, _, value = line.partition(" ")
+        if key not in fields:
+            sys.exit(f"dst/mutations.txt: unknown line {line!r}")
+        fields[key].append(value)
+    if any(fields.values()):
+        blocks.append(fields)
+
+
+def match(fields, root):
+    name = fields["name"][0]
+    path = f"{root}/{fields['file'][0]}"
+    source = open(path).read()
+    old = "\n".join(fields["from"]) + "\n"
+    new = "\n".join(fields["to"]) + "\n" if fields["to"] else ""
+    if source.count(old) != 1:
+        sys.exit(f"{name}: expected one match in {fields['file'][0]}, found {source.count(old)}")
+    return path, source, old, new
+
+
+if mode == "check":
+    names = set()
+    for fields in blocks:
+        if len(fields["name"]) != 1 or len(fields["file"]) != 1 or not fields["from"]:
+            sys.exit(f"dst/mutations.txt: a block needs one name, one file and a from line: {fields}")
+        name = fields["name"][0]
+        if name in names:
+            sys.exit(f"{name}: named twice")
+        names.add(name)
+        path, source, old, new = match(fields, ".")
+        if old == new:
+            sys.exit(f"{name}: changes nothing")
+        first_test = source.find("\ntest ")
+        if first_test >= 0 and source.index(old) > first_test:
+            sys.exit(f"{name}: in test code of {fields['file'][0]}")
+    print(f"{len(blocks)} mutations, each matching once")
+    sys.exit(0)
+
+name, copy = sys.argv[2], sys.argv[3]
+for fields in blocks:
+    if fields["name"] == [name]:
+        path, source, old, new = match(fields, copy)
+        open(path, "w").write(source.replace(old, new))
+        sys.exit(0)
+sys.exit(f"{name}: no such mutation")
+PYTHON
+}
+if [ "${1:-}" = --check ]; then
+    mutations check
+    exit
+fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 sweep_seeds="${DST_MUTATION_SEEDS:-4}"
 sweep_arguments=(--cases 18 --faults 8)
 names=$(awk '/^name / { print $2 }' dst/mutations.txt)
 if [ "$#" -gt 0 ]; then names="$*"; fi
-apply() {
-    python3 -I - "$1" "$2" <<'PYTHON'
-import sys
-name, copy = sys.argv[1], sys.argv[2]
-blocks = open("dst/mutations.txt").read().split("\n\n")
-for block in blocks:
-    fields = {"name": [], "file": [], "from": [], "to": []}
-    for line in block.splitlines():
-        key, _, value = line.partition(" ")
-        if key in fields:
-            fields[key].append(value)
-    if fields["name"] == [name]:
-        path = f"{copy}/{fields['file'][0]}"
-        source = open(path).read()
-        old = "\n".join(fields["from"]) + "\n"
-        new = "\n".join(fields["to"]) + "\n" if fields["to"] else ""
-        if source.count(old) != 1:
-            sys.exit(f"{name}: expected one match in {fields['file'][0]}, found {source.count(old)}")
-        open(path, "w").write(source.replace(old, new))
-        sys.exit(0)
-sys.exit(f"{name}: no such mutation")
-PYTHON
-}
 killed=0
 survived=0
 for name in $names; do
     copy="$work/$name"
     mkdir -p "$copy"
     tar -C "$root" --exclude ./.zig-cache --exclude ./zig-out --exclude ./tools/ref/target --exclude ./.git -cf - . | tar -C "$copy" -xf -
-    apply "$name" "$copy"
+    mutations apply "$name" "$copy"
     log="$work/$name.log"
     verdict=survived
     if ! (cd "$copy" && "$ZIG" build test -Doptimize=ReleaseSafe) >"$log" 2>&1; then

@@ -9,6 +9,9 @@ const case = @import("case.zig");
 const params = falcon.params;
 const line_capacity: usize = 1 << 15;
 
+/// Builds the reference with cargo, then runs it; a sweep passes the built binary instead.
+pub const default_tool = "tools/ref/generate";
+
 pub const Reference = struct {
     child: std.process.Child,
     in_buffer: [line_capacity]u8,
@@ -16,9 +19,9 @@ pub const Reference = struct {
     writer: std.fs.File.Writer,
     reader: std.fs.File.Reader,
 
-    /// False when cargo is not on the path: the cross-check is then skipped.
-    pub fn start(self: *Reference, tool: []const u8, allocator: std.mem.Allocator) !bool {
-        if (!cargoAvailable()) return false;
+    /// Spawns `tool`; the default one builds the reference with cargo, which must be on the path.
+    pub fn start(self: *Reference, tool: []const u8, allocator: std.mem.Allocator) !void {
+        if (std.mem.eql(u8, tool, default_tool) and !cargoAvailable()) return error.CargoNotFound;
         const argv = [_][]const u8{ tool, "--stdin" };
         self.child = std.process.Child.init(&argv, allocator);
         self.child.stdin_behavior = .Pipe;
@@ -27,7 +30,6 @@ pub const Reference = struct {
         try self.child.spawn();
         self.writer = self.child.stdin.?.writerStreaming(&self.out_buffer);
         self.reader = self.child.stdout.?.readerStreaming(&self.in_buffer);
-        return true;
     }
 
     pub fn stop(self: *Reference) void {
