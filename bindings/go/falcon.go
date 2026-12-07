@@ -10,6 +10,7 @@ package fndsa
 import "C"
 
 import (
+	"math"
 	"runtime"
 	"strconv"
 	"sync"
@@ -161,6 +162,7 @@ func GenerateKey(degree Degree, seed [SeedSize]byte) (*SigningKey, *VerifyingKey
 	}
 	vk, err := NewVerifyingKey(verifyingKey)
 	if err != nil {
+		sk.Destroy()
 		return nil, nil, err
 	}
 	return sk, vk, nil
@@ -220,10 +222,14 @@ func NewSigningKey(encoded []byte) (*SigningKey, error) {
 // Degree is the degree of the key.
 func (k *SigningKey) Degree() Degree { return k.degree }
 
-// Bytes is a copy of the encoded key.
-func (k *SigningKey) Bytes() []byte { return append([]byte(nil), k.encoded...) }
+// Bytes is a copy of the encoded key, zeros after Destroy.
+func (k *SigningKey) Bytes() []byte {
+	k.mutex.Lock()
+	defer k.mutex.Unlock()
+	return append([]byte(nil), k.encoded...)
+}
 
-// VerifyingKey is the public half of the key.
+// VerifyingKey is the public half of the key. It panics with ErrNotDecoded after Destroy.
 func (k *SigningKey) VerifyingKey() *VerifyingKey {
 	k.mutex.Lock()
 	defer k.mutex.Unlock()
@@ -242,6 +248,7 @@ func (k *SigningKey) VerifyingKey() *VerifyingKey {
 
 // Sign signs message, given as hashID says, under context with 40 bytes of fresh randomness.
 func (k *SigningKey) Sign(randomness [RandomnessSize]byte, context []byte, hashID HashID, message []byte) (Signature, error) {
+	defer clear(randomness[:])
 	signature := make(Signature, k.degree.SignatureSize())
 	k.mutex.Lock()
 	defer k.mutex.Unlock()
@@ -255,7 +262,7 @@ func (k *SigningKey) Sign(randomness [RandomnessSize]byte, context []byte, hashI
 	return signature, nil
 }
 
-// Destroy wipes the key. Any later use fails with ErrNotDecoded.
+// Destroy wipes the key. Sign fails afterwards with ErrNotDecoded, and VerifyingKey panics with it.
 func (k *SigningKey) Destroy() {
 	k.mutex.Lock()
 	defer k.mutex.Unlock()
@@ -328,7 +335,7 @@ type BatchItem struct {
 }
 
 // VerifyBatch verifies items on up to workers threads (0: one per CPU, capped at 64) and reports,
-// for each item, whether Key.Verify would return nil.
+// for each item, whether Key.Verify would return nil (false for a nil or zero Key).
 func VerifyBatch(items []BatchItem, workers int) []bool {
 	valid := make([]bool, len(items))
 	if len(items) == 0 {
@@ -344,9 +351,13 @@ func VerifyBatch(items []BatchItem, workers int) []bool {
 	}
 	native := make([]C.falcon_batch_item, len(items))
 	for i, item := range items {
-		pinner.Pin(&item.Key.decoded[0])
+		var decoded unsafe.Pointer
+		if item.Key != nil && len(item.Key.decoded) > 0 {
+			pinner.Pin(&item.Key.decoded[0])
+			decoded = storagePointer(item.Key.decoded)
+		}
 		native[i] = C.falcon_batch_item{
-			decoded_verifying_key: storagePointer(item.Key.decoded),
+			decoded_verifying_key: decoded,
 			signature:             pin(item.Signature),
 			signature_len:         C.size_t(len(item.Signature)),
 			context:               pin(item.Context),
@@ -357,8 +368,11 @@ func VerifyBatch(items []BatchItem, workers int) []bool {
 		}
 	}
 	results := make([]C.uint8_t, len(items))
-	workers = max(workers, 0)
-	if err := check(C.falcon_verify_batch(&native[0], C.size_t(len(native)), &results[0], C.uint(workers))); err != nil {
+	threads := C.uint(math.MaxUint32)
+	if workers = max(workers, 0); uint64(workers) < math.MaxUint32 {
+		threads = C.uint(workers)
+	}
+	if err := check(C.falcon_verify_batch(&native[0], C.size_t(len(native)), &results[0], threads)); err != nil {
 		panic(err)
 	}
 	for i, result := range results {

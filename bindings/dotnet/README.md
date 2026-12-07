@@ -1,9 +1,8 @@
 # .NET bindings
 
-Namespace `Falcon`, assembly and package `FnDsa` (`Falcon` is taken on NuGet, and `Falcon.dll`
-would shadow the native `fn_dsa.dll` on Windows), C# over the
-shared library through source-generated P/Invoke (`[LibraryImport]`), `Span<byte>` in and out.
-.NET 10.
+Namespace `Falcon`, assembly and package `FnDsa` (`Falcon` is taken on NuGet, and an `fn_dsa.dll`
+assembly would shadow the native `fn_dsa.dll`), C# over the shared library through
+source-generated P/Invoke (`[LibraryImport]`), `Span<byte>` in and out. .NET 10.
 
 ```csharp
 using Falcon;

@@ -70,6 +70,57 @@ test('bad arguments', () => {
   assert.throws(() => verifyingKey.verify(signature, 42), TypeError);
 });
 
+test('hash ids that are not 32-bit integers are rejected', () => {
+  const { signingKey, verifyingKey } = keygen(512);
+  const signature = signingKey.sign('message');
+  const signer = signingKey.signer();
+  const verifier = verifyingKey.verifier();
+  for (const hashId of [null, NaN, 'sha256', {}, 1.5, -1, 2 ** 32, 2 ** 32 + HashId.SHA256]) {
+    rejects(Status.INVALID_ARGUMENT, () => verifyingKey.verify(signature, 'message', { hashId }));
+    rejects(Status.INVALID_ARGUMENT, () => verifier.verify(signature, 'message', { hashId }));
+    rejects(Status.INVALID_ARGUMENT, () => signingKey.sign('message', { hashId }));
+    rejects(Status.INVALID_ARGUMENT, () => signer.sign('message', { hashId }));
+  }
+  rejects(Status.INVALID_ARGUMENT, () => verifyingKey.verify(signature, 'message', { hashId: 0xffffffff }));
+  assert.ok(verifyingKey.verify(signature, 'message', { hashId: undefined }));
+  signer.free();
+  verifier.free();
+});
+
+test('concurrent init loads one instance', async () => {
+  const fresh = await import('../falcon.js?concurrent-init');
+  const loads = [fresh.init(), fresh.init(), fresh.init()];
+  assert.equal(loads[1], loads[0]);
+  assert.equal(loads[2], loads[0]);
+  await Promise.all(loads);
+  const signer = fresh.keygen(512, new Uint8Array(32)).signingKey.signer();
+  await fresh.init();
+  const signature = signer.sign('message');
+  assert.ok(fresh.verify(fresh.keygen(512, new Uint8Array(32)).verifyingKey.bytes, signature, 'message'));
+  signer.free();
+});
+
+test('init retries after a failed load', async () => {
+  const fresh = await import('../falcon.js?failed-init');
+  await assert.rejects(fresh.init(new Uint8Array([0, 1, 2, 3])));
+  await fresh.init();
+  assert.equal(fresh.sizes(512).signature, 666);
+});
+
+test('signing key clear', () => {
+  const { signingKey, verifyingKey } = keygen(512);
+  const length = signingKey.bytes.length;
+  assert.ok(verifyingKey.verify(signingKey.sign('message'), 'message'));
+  signingKey.clear();
+  assert.deepEqual(signingKey.bytes, new Uint8Array(length));
+  rejects(Status.NOT_DECODED, () => signingKey.sign('message'));
+  rejects(Status.NOT_DECODED, () => signingKey.verifyingKey());
+  rejects(Status.NOT_DECODED, () => signingKey.signer());
+  const key = new SigningKey(keygen(512).signingKey.bytes);
+  key[Symbol.dispose]();
+  rejects(Status.NOT_DECODED, () => key.sign('message'));
+});
+
 test('large message grows memory', () => {
   const { signingKey, verifyingKey } = keygen(512);
   const message = new Uint8Array(3 << 20).fill(1);

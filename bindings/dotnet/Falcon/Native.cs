@@ -66,10 +66,6 @@ internal static unsafe partial class Native
         uint hashId, byte* message, nuint messageLength, byte* signature, nuint signatureLength);
 
     [LibraryImport(Library)]
-    public static partial int falcon_verify(byte* verifyingKey, nuint verifyingKeyLength, byte* signature,
-        nuint signatureLength, byte* context, nuint contextLength, uint hashId, byte* message, nuint messageLength);
-
-    [LibraryImport(Library)]
     public static partial int falcon_verifying_key_decode(void* storage, nuint storageLength, byte* verifyingKey,
         nuint verifyingKeyLength);
 

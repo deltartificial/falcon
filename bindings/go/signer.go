@@ -13,8 +13,13 @@ type SignerOptions struct {
 	Context []byte
 }
 
-// HashFunc returns o.Hash.
-func (o *SignerOptions) HashFunc() crypto.Hash { return o.Hash }
+// HashFunc returns o.Hash, 0 for a nil o.
+func (o *SignerOptions) HashFunc() crypto.Hash {
+	if o == nil {
+		return 0
+	}
+	return o.Hash
+}
 
 var hashIDs = map[crypto.Hash]HashID{
 	0:                 HashRaw,
@@ -43,7 +48,7 @@ func (s signer) Sign(random io.Reader, message []byte, opts crypto.SignerOpts) (
 	if opts != nil {
 		hash = opts.HashFunc()
 	}
-	if options, ok := opts.(*SignerOptions); ok {
+	if options, ok := opts.(*SignerOptions); ok && options != nil {
 		context = options.Context
 	}
 	hashID, ok := hashIDs[hash]
@@ -54,6 +59,7 @@ func (s signer) Sign(random io.Reader, message []byte, opts crypto.SignerOpts) (
 		random = rand.Reader
 	}
 	var randomness [RandomnessSize]byte
+	defer clear(randomness[:])
 	if _, err := io.ReadFull(random, randomness[:]); err != nil {
 		return nil, err
 	}

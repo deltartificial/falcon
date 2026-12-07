@@ -4,7 +4,7 @@ namespace Falcon;
 public sealed unsafe class VerifyingKey : IEquatable<VerifyingKey>
 {
     private readonly byte[] encoded;
-    private readonly Storage decoded = new(Native.DecodedVerifyingKeySize, secret: false);
+    private readonly Storage decoded;
 
     /// <summary>Decodes an encoded verifying key.</summary>
     /// <exception cref="FalconException">The key is badly encoded or of no supported length.</exception>
@@ -13,9 +13,16 @@ public sealed unsafe class VerifyingKey : IEquatable<VerifyingKey>
         Degree = DegreeExtensions.Of(encoded.Length, DegreeExtensions.VerifyingKeySize)
             ?? throw new FalconException(Status.InvalidVerifyingKey);
         this.encoded = encoded.ToArray();
+        decoded = new Storage(Native.DecodedVerifyingKeySize, secret: false);
+        int status;
         fixed (byte* key = this.encoded)
         {
-            Native.Check(Native.falcon_verifying_key_decode(decoded.Pointer, decoded.Size, key, (nuint)this.encoded.Length));
+            status = Native.falcon_verifying_key_decode(decoded.Pointer, decoded.Size, key, (nuint)this.encoded.Length);
+        }
+        if (status != 0)
+        {
+            decoded.Dispose();
+            Native.Check(status);
         }
     }
 

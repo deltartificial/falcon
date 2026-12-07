@@ -84,12 +84,28 @@ class NegativeTest < Minitest::Test
     assert_raises(ArgumentError) { Falcon.keygen("\0" * 31) }
     assert_raises(ArgumentError) { Falcon.keygen(degree: 256) }
     assert_raises(TypeError) { @vk.verify(@signature, :message) }
+    assert_raises(TypeError) { Falcon::SigningKey.new(nil) }
+    assert_raises(RangeError) { @vk.verify(@signature, "message", hash_id: 1 << 32) }
+    assert_raises(RangeError) { @sk.sign("message", hash_id: 1 << 32) }
+  end
+
+  def test_one_shot_verify
+    assert Falcon.verify(@vk.bytes, @signature, "message")
+    refute Falcon.verify(@vk.bytes, @signature, "other")
+    refute Falcon.verify(@vk.bytes, "", "message")
+    assert_status(Falcon::Status::INVALID_VERIFYING_KEY) { Falcon.verify(@vk.bytes.byteslice(1..-1), @signature, "message") }
+    assert_status(Falcon::Status::INVALID_ARGUMENT) { Falcon.verify(@vk.bytes, @signature, "message", hash_id: 0x42) }
+    assert_raises(TypeError) { Falcon.verify(nil, @signature, "message") }
   end
 
   def test_cleared
     key = Falcon::SigningKey.new(@sk.bytes)
     key.sign("message")
+    size = @sk.bytes.bytesize
+    encoded = Fiddle::Pointer.new(key.instance_variable_get(:@encoded).to_i)
+    assert_equal @sk.bytes, encoded.to_s(size)
     key.clear
+    assert_equal "\0" * size, encoded.to_s(size)
     assert_status(Falcon::Status::NOT_DECODED) { key.sign("message") }
     assert_equal "\0" * @sk.bytes.bytesize, key.bytes
   end
@@ -139,5 +155,16 @@ class BatchTest < Minitest::Test
     assert_equal [], Falcon::Batch.new([]).verify
     assert_raises(TypeError) { Falcon.verify_batch([[items[0].key, :signature, "message"]]) }
     assert_raises(TypeError) { Falcon.verify_batch([[items[0].key.bytes, items[0].signature, "message"]]) }
+  end
+
+  def test_hash_id_and_workers_out_of_range
+    sk, vk = Falcon.keygen
+    signature = sk.sign("message")
+    raw = Falcon::HashId::RAW
+    assert_equal [true], Falcon.verify_batch([[vk, signature, "message", "", raw]], workers: 1 << 32)
+    [1 << 32, -(1 << 32), (1 << 64) + raw, -1].each do |hash_id|
+      assert_equal [false], Falcon.verify_batch([[vk, signature, "message", "", hash_id]]), hash_id
+    end
+    assert_raises(TypeError) { Falcon.verify_batch([[vk, signature, "message", "", 0.0]]) }
   end
 end

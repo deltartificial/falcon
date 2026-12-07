@@ -93,6 +93,9 @@ export declare class SigningKey {
   sign(message: Bytes, options?: SignOptions): Uint8Array;
   /** This key decoded once into WebAssembly memory, until the Signer's free(). */
   signer(): Signer;
+  /** Wipes the encoded key; signing afterwards throws FalconError (NOT_DECODED). */
+  clear(): void;
+  [Symbol.dispose](): void;
 }
 
 /**

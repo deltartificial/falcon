@@ -24,7 +24,7 @@ The module imports nothing and has no randomness source or allocator: JavaScript
 buffer into linear memory above `__heap_base` for each call (growing it as needed) and wipes the
 area after any call that touched a secret. A `SigningKey` keeps only the encoded key and decodes
 it for each signature (a `VerifyingKey` for each verification): nothing of it stays in linear
-memory between calls. A `Signer` (or `Verifier`) decodes the key once into a block of linear
+memory between calls; its `clear()` (or `using`) wipes the encoded key. A `Signer` (or `Verifier`) decodes the key once into a block of linear
 memory that it keeps until `free()`, which wipes the block and hands it to the next one; a handle
 collected without `free()` is wiped then, when the garbage collector chooses. A `Signer` saves the
 decoding and wiping of the key at each signature, about a tenth of a signature (Falcon-512, Apple

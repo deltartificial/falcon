@@ -7,6 +7,7 @@ The library is ``FALCON_LIBRARY`` when set, else the one bundled in the package,
 from __future__ import annotations
 
 import ctypes
+import operator
 import os
 import sys
 import threading
@@ -178,6 +179,31 @@ def _bytes(value: Bytes, name: str) -> bytes:
     return bytes(value)
 
 
+def _secret(value: Bytes, name: str) -> bytearray:
+    """A copy of a secret argument that the caller can wipe (bytes() would make one it cannot)."""
+    if not isinstance(value, (bytes, bytearray, memoryview)):
+        raise TypeError(f"{name} must be bytes-like, not {type(value).__name__}")
+    return bytearray(value)
+
+
+def _wipe(secret: bytearray) -> None:
+    secret[:] = bytes(len(secret))
+
+
+def _pointer(secret: bytearray) -> ctypes.Array:
+    return (ctypes.c_char * len(secret)).from_buffer(secret)
+
+
+_UINT32_MAX = 0xFFFFFFFF
+
+
+def _hash_id(hash_id: int) -> int:
+    value = operator.index(hash_id)
+    if not 0 <= value <= _UINT32_MAX:
+        raise FalconError(Status.INVALID_ARGUMENT)
+    return value
+
+
 def _degree_of(length: int, size: str) -> Optional[Degree]:
     return next((degree for degree in Degree if getattr(degree, size) == length), None)
 
@@ -216,7 +242,7 @@ class VerifyingKey:
         signature, message = _bytes(signature, "signature"), _bytes(message, "message")
         context = _bytes(context, "context")
         status = _library.falcon_verify_decoded(
-            self._decoded, signature, len(signature), context, len(context), int(hash_id), message, len(message)
+            self._decoded, signature, len(signature), context, len(context), _hash_id(hash_id), message, len(message)
         )
         if status == Status.INVALID_SIGNATURE:
             return False
@@ -228,19 +254,30 @@ class SigningKey:
     """A decoded signing key (120 KiB). Signing is thread-safe, one signature at a time per key.
     ``clear()`` (or leaving a ``with`` block) wipes it."""
 
+    # Held by the class so that __del__ still finds them at interpreter shutdown.
+    _signing_key_clear = staticmethod(_library.falcon_signing_key_clear)
+    _wipe = staticmethod(_wipe)
+
     def __init__(self, encoded: Bytes):
-        self._encoded = bytearray(_bytes(encoded, "encoded"))
-        degree = _degree_of(len(self._encoded), "signing_key_size")
-        if degree is None:
-            raise FalconError(Status.INVALID_SIGNING_KEY)
-        self.degree = degree
+        self._encoded = _secret(encoded, "encoded")
         self._lock = threading.Lock()
         self._decoded = _storage(_DECODED_SIGNING_KEY_SIZE)
-        buffer = (ctypes.c_char * len(self._encoded)).from_buffer(self._encoded)
-        _check(_library.falcon_signing_key_decode(self._decoded, _DECODED_SIGNING_KEY_SIZE, buffer, len(self._encoded)))
+        try:
+            degree = _degree_of(len(self._encoded), "signing_key_size")
+            if degree is None:
+                raise FalconError(Status.INVALID_SIGNING_KEY)
+            self.degree = degree
+            status = _library.falcon_signing_key_decode(
+                self._decoded, _DECODED_SIGNING_KEY_SIZE, _pointer(self._encoded), len(self._encoded)
+            )
+            _check(status)
+        except BaseException:
+            self.clear()
+            raise
 
     def __bytes__(self) -> bytes:
-        return bytes(self._encoded)
+        with self._lock:
+            return bytes(self._encoded)
 
     def __repr__(self) -> str:
         return f"SigningKey({self.degree.name})"
@@ -258,8 +295,8 @@ class SigningKey:
     def clear(self) -> None:
         """Wipe the key; signing afterwards raises FalconError(NOT_DECODED)."""
         with self._lock:
-            _library.falcon_signing_key_clear(self._decoded, _DECODED_SIGNING_KEY_SIZE)
-            self._encoded[:] = bytes(len(self._encoded))
+            self._signing_key_clear(self._decoded, len(self._decoded) * 8)
+            self._wipe(self._encoded)
 
     def verifying_key(self) -> VerifyingKey:
         encoded = ctypes.create_string_buffer(self.degree.verifying_key_size)
@@ -277,48 +314,55 @@ class SigningKey:
         """Sign the message (raw, pre-hashed or external mu as hash_id says) under the context.
         randomness: 40 bytes, fresh for each signature; os.urandom when None."""
         message, context = _bytes(message, "message"), _bytes(context, "context")
-        randomness = os.urandom(RANDOMNESS_SIZE) if randomness is None else _bytes(randomness, "randomness")
-        if len(randomness) != RANDOMNESS_SIZE:
-            raise ValueError(f"randomness must be {RANDOMNESS_SIZE} bytes")
-        signature = ctypes.create_string_buffer(self.degree.signature_size)
-        with self._lock:
-            _check(
-                _library.falcon_sign(
-                    self._decoded,
-                    randomness,
-                    context,
-                    len(context),
-                    int(hash_id),
-                    message,
-                    len(message),
-                    signature,
-                    len(signature),
+        hash_id = _hash_id(hash_id)
+        randomness = _secret(os.urandom(RANDOMNESS_SIZE) if randomness is None else randomness, "randomness")
+        try:
+            if len(randomness) != RANDOMNESS_SIZE:
+                raise ValueError(f"randomness must be {RANDOMNESS_SIZE} bytes")
+            signature = ctypes.create_string_buffer(self.degree.signature_size)
+            with self._lock:
+                _check(
+                    _library.falcon_sign(
+                        self._decoded,
+                        _pointer(randomness),
+                        context,
+                        len(context),
+                        hash_id,
+                        message,
+                        len(message),
+                        signature,
+                        len(signature),
+                    )
                 )
-            )
-        return signature.raw
+            return signature.raw
+        finally:
+            _wipe(randomness)
 
 
 def _generate(seed: Optional[Bytes], degree: Union[Degree, int]) -> tuple[Degree, bytearray, bytes]:
     degree = Degree(degree)
-    seed = os.urandom(SEED_SIZE) if seed is None else _bytes(seed, "seed")
-    if len(seed) != SEED_SIZE:
-        raise ValueError(f"seed must be {SEED_SIZE} bytes")
-    signing_key = bytearray(degree.signing_key_size)
-    verifying_key = ctypes.create_string_buffer(degree.verifying_key_size)
-    signing_buffer = (ctypes.c_char * len(signing_key)).from_buffer(signing_key)
-    scratch = _storage(_KEYGEN_SCRATCH_SIZE)
-    status = _library.falcon_keygen(
-        degree.logn,
-        seed,
-        signing_buffer,
-        len(signing_key),
-        verifying_key,
-        len(verifying_key),
-        scratch,
-        _KEYGEN_SCRATCH_SIZE,
-    )
-    del signing_buffer
-    _check(status)
+    seed = _secret(os.urandom(SEED_SIZE) if seed is None else seed, "seed")
+    try:
+        if len(seed) != SEED_SIZE:
+            raise ValueError(f"seed must be {SEED_SIZE} bytes")
+        signing_key = bytearray(degree.signing_key_size)
+        verifying_key = ctypes.create_string_buffer(degree.verifying_key_size)
+        scratch = _storage(_KEYGEN_SCRATCH_SIZE)
+        status = _library.falcon_keygen(
+            degree.logn,
+            _pointer(seed),
+            _pointer(signing_key),
+            len(signing_key),
+            verifying_key,
+            len(verifying_key),
+            scratch,
+            _KEYGEN_SCRATCH_SIZE,
+        )
+    finally:
+        _wipe(seed)
+    if status != Status.OK:
+        _wipe(signing_key)
+        raise FalconError(status)
     return degree, signing_key, verifying_key.raw
 
 
@@ -346,7 +390,23 @@ def verify(
     verifying_key: Bytes, signature: Bytes, message: Bytes, context: Bytes = b"", hash_id: HashId = HashId.RAW
 ) -> bool:
     """Decode an encoded verifying key and verify, as VerifyingKey.verify."""
-    return VerifyingKey(verifying_key).verify(signature, message, context, hash_id)
+    verifying_key, signature = _bytes(verifying_key, "verifying_key"), _bytes(signature, "signature")
+    message, context = _bytes(message, "message"), _bytes(context, "context")
+    status = _library.falcon_verify(
+        verifying_key,
+        len(verifying_key),
+        signature,
+        len(signature),
+        context,
+        len(context),
+        _hash_id(hash_id),
+        message,
+        len(message),
+    )
+    if status == Status.INVALID_SIGNATURE:
+        return False
+    _check(status)
+    return True
 
 
 class BatchItem(NamedTuple):
@@ -395,7 +455,10 @@ class Batch:
         messages, message_addresses, message_lengths = _joined(messages, "message")
         contexts, context_addresses, context_lengths = _joined(contexts, "context")
         self._buffers = (signatures, messages, contexts)
-        hash_ids = [hash_id & 0xFFFFFFFF for hash_id in map(int, hash_ids)]
+        # Out of 32 bits, a hash id that no hash has: the item fails.
+        hash_ids = [
+            hash_id if 0 <= hash_id <= _UINT32_MAX else _UINT32_MAX for hash_id in map(operator.index, hash_ids)
+        ]
         self._table = (_BatchItem * self._count)()
         if _PACKED_ITEMS and sys.byteorder == "little":
             # Columns of 64-bit words; hash_id is the low half of the last word, padding the high.
@@ -429,7 +492,7 @@ class Batch:
         if self._count == 0:
             return []
         results = (ctypes.c_uint8 * self._count)()
-        _check(_library.falcon_verify_batch(self._table, self._count, results, max(workers, 0)))
+        _check(_library.falcon_verify_batch(self._table, self._count, results, min(max(workers, 0), _UINT32_MAX)))
         return [result == 1 for result in bytes(results)]
 
 

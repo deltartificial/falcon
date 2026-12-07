@@ -36,6 +36,8 @@ const DECODED_SIGNING_KEY_SIZE = 122880;
 const DECODED_VERIFYING_KEY_SIZE = 4096;
 const KEYGEN_SCRATCH_SIZE = 49152;
 const PAGE_SIZE = 65536;
+const MEMORY_SIZE_MAX = 2 ** 32;
+const UINT32_MAX = 0xffffffff;
 const LOGN = { 512: 9, 1024: 10 };
 const SIGNATURE_SIZE = { 512: 666, 1024: 1280 };
 
@@ -54,16 +56,27 @@ function check(status) {
 }
 
 let library;
+let loading;
 
-export async function init(source = new URL('./wasm/fn_dsa.wasm', import.meta.url)) {
-  if (library) return;
+// Concurrent calls share one load; a failed load can be retried.
+export function init(source = new URL('./wasm/fn_dsa.wasm', import.meta.url)) {
+  if (library) return Promise.resolve();
+  loading ??= load(source).finally(() => {
+    loading = undefined;
+  });
+  return loading;
+}
+
+async function load(source) {
   if (typeof source === 'string' || source instanceof URL) {
     const url = new URL(source, import.meta.url);
     if (url.protocol === 'file:') {
       const { readFile } = await import('node:fs/promises');
       source = await readFile(url);
     } else {
-      source = await (await fetch(url)).arrayBuffer();
+      const response = await fetch(url);
+      if (!response.ok) throw new Error(`falcon: fetching ${url} failed with HTTP ${response.status}`);
+      source = await response.arrayBuffer();
     }
   }
   const result = await WebAssembly.instantiate(source, {});
@@ -77,7 +90,13 @@ function exports() {
   return library.exports;
 }
 
+// Linear memory addresses reach 4 GiB: bitwise operators, on signed 32 bits, would wrap past 2 GiB.
+function align(address) {
+  return Math.ceil(address / 8) * 8;
+}
+
 function reserve(end) {
+  if (end > MEMORY_SIZE_MAX) throw new RangeError('falcon: WebAssembly memory exhausted');
   const memory = library.exports.memory;
   if (end > memory.buffer.byteLength) {
     memory.grow(Math.ceil((end - memory.buffer.byteLength) / PAGE_SIZE));
@@ -89,7 +108,7 @@ function reserve(end) {
 function claim(size) {
   const blocks = library.free.get(size);
   if (blocks?.length) return blocks.pop();
-  const start = (library.top + 7) & ~7;
+  const start = align(library.top);
   reserve(start + size);
   library.top = start + size;
   return start;
@@ -108,7 +127,7 @@ class Arena {
   }
 
   alloc(length) {
-    const start = (this.top + 7) & ~7;
+    const start = align(this.top);
     this.top = start + length;
     reserve(this.top);
     return start;
@@ -147,6 +166,12 @@ function fixed(value, length, name) {
   const array = bytes(value, name);
   if (array.length !== length) throw new RangeError(`${name} must be ${length} bytes`);
   return array;
+}
+
+// WebAssembly would take any value (null, NaN, a string, 2 ** 32) as an i32, most of them as 0 (RAW).
+function hashIdOf(value) {
+  if (!Number.isInteger(value) || value < 0 || value > UINT32_MAX) throw new FalconError(Status.INVALID_ARGUMENT);
+  return value;
 }
 
 function random(length) {
@@ -229,7 +254,7 @@ export class VerifyingKey {
       arena.put(this.#bytes), this.#bytes.length,
       arena.put(signature), signature.length,
       arena.put(context), context.length,
-      hashId,
+      hashIdOf(hashId),
       arena.put(message), message.length,
     ));
   }
@@ -265,7 +290,7 @@ export class Verifier {
       this.#block.pointer,
       arena.put(signature), signature.length,
       arena.put(context), context.length,
-      hashId,
+      hashIdOf(hashId),
       arena.put(message), message.length,
     ));
   }
@@ -282,19 +307,43 @@ export class Verifier {
 
 export class SigningKey {
   #bytes;
+  #cleared = false;
 
   constructor(encoded) {
     this.#bytes = bytes(encoded, 'signing key').slice();
     this.degree = degreeOf(this.#bytes.length, 'signingKey');
-    if (this.degree === undefined) throw new FalconError(Status.INVALID_SIGNING_KEY);
-    this.#decoded(() => {});
+    if (this.degree === undefined) {
+      this.clear();
+      throw new FalconError(Status.INVALID_SIGNING_KEY);
+    }
+    try {
+      this.#decoded(() => {});
+    } catch (error) {
+      this.clear();
+      throw error;
+    }
   }
 
   get bytes() {
     return this.#bytes.slice();
   }
 
+  /** Wipes the encoded key; signing afterwards throws FalconError (NOT_DECODED). */
+  clear() {
+    this.#bytes.fill(0);
+    this.#cleared = true;
+  }
+
+  [Symbol.dispose]() {
+    this.clear();
+  }
+
+  #live() {
+    if (this.#cleared) throw new FalconError(Status.NOT_DECODED);
+  }
+
   #decoded(use) {
+    this.#live();
     const arena = new Arena();
     try {
       const storage = arena.alloc(DECODED_SIGNING_KEY_SIZE);
@@ -320,16 +369,19 @@ export class SigningKey {
 
   /** A Signer: this key decoded once into WebAssembly memory, until its free(). */
   signer() {
+    this.#live();
     return new Signer(this.#bytes);
   }
 }
 
 // Signs with the decoded key at storage, in the arena given or in one of its own, which it wipes.
 function signWith(storage, degree, message, options, arena) {
-  const { context = new Uint8Array(0), hashId = HashId.RAW, randomness = random(RANDOMNESS_SIZE) } = options ?? {};
+  const { context = new Uint8Array(0), hashId = HashId.RAW, randomness } = options ?? {};
   message = bytes(message, 'message');
   const contextBytes = bytes(context, 'context');
-  const randomnessBytes = fixed(randomness, RANDOMNESS_SIZE, 'randomness');
+  const id = hashIdOf(hashId);
+  const drawn = randomness === undefined;
+  const randomnessBytes = drawn ? random(RANDOMNESS_SIZE) : fixed(randomness, RANDOMNESS_SIZE, 'randomness');
   const length = SIGNATURE_SIZE[degree];
   const own = arena === undefined;
   if (own) arena = new Arena();
@@ -339,13 +391,14 @@ function signWith(storage, degree, message, options, arena) {
       storage,
       arena.put(randomnessBytes),
       arena.put(contextBytes), contextBytes.length,
-      hashId,
+      id,
       arena.put(message), message.length,
       signature, length,
     ));
     return arena.read(signature, length);
   } finally {
     if (own) arena.wipe();
+    if (drawn) randomnessBytes.fill(0);
   }
 }
 
@@ -413,8 +466,19 @@ function generate(degree, seed) {
   }
 }
 
-export function keygen(degree = 512, seed = random(SEED_SIZE)) {
-  const encoded = generate(degree, seed);
+// generate with the seed given, or with one drawn here and wiped afterwards.
+function generateSeeded(degree, seed) {
+  if (seed !== undefined) return generate(degree, seed);
+  const drawn = random(SEED_SIZE);
+  try {
+    return generate(degree, drawn);
+  } finally {
+    drawn.fill(0);
+  }
+}
+
+export function keygen(degree = 512, seed) {
+  const encoded = generateSeeded(degree, seed);
   try {
     return { signingKey: new SigningKey(encoded.signingKey), verifyingKey: new VerifyingKey(encoded.verifyingKey) };
   } finally {
@@ -423,8 +487,8 @@ export function keygen(degree = 512, seed = random(SEED_SIZE)) {
 }
 
 /** The encoded keys of keygen(degree, seed), not decoded; the caller wipes the signing key. */
-export function keygenEncoded(degree = 512, seed = random(SEED_SIZE)) {
-  return generate(degree, seed);
+export function keygenEncoded(degree = 512, seed) {
+  return generateSeeded(degree, seed);
 }
 
 export function verify(verifyingKey, signature, message, options) {
